@@ -165,12 +165,31 @@ function check_proximalbase(identity, expected, pin = nothing, expected_tree = "
   nothing
 end
 
-# The Git tree of the loaded package files must be the registry tree: the depot directory is named from
-# the tree when it is installed, which does not show a later edit.
+# The Git tree hash of the files under `dir`, without empty directories. Windows does not store Git's
+# executable bit, and there every file counts as a regular one (Pkg's own hash counts it as executable).
+function git_tree_hash(dir)
+  object(kind, data) = sha1(vcat(codeunits("$kind $(length(data))\0"), data))
+  entries = Tuple{String, Vector{UInt8}}[]   # the sort key and the entry; Git sorts a directory as "name/"
+  for name in readdir(dir)
+    path = joinpath(dir, name)
+    islink(path) && error("symbolic link in a package tree: $path")
+    if isdir(path)
+      hash = git_tree_hash(path)
+      hash === nothing || push!(entries, ("$name/", vcat(codeunits("40000 $name\0"), hash)))
+    else
+      mode = !Sys.iswindows() && filemode(path) & 0o100 != 0 ? "100755" : "100644"
+      push!(entries, (name, vcat(codeunits("$mode $name\0"), object("blob", read(path)))))
+    end
+  end
+  isempty(entries) ? nothing : object("tree", reduce(vcat, last.(sort!(entries; by = first))))
+end
+
+# The loaded package files must have the registry tree: the depot directory is named from the tree when
+# it is installed, which does not show a later edit.
 function check_loaded_tree(root, tree)
-  pkg = Base.require(Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg"))
-  loaded = bytes2hex(Base.invokelatest(pkg.GitTools.tree_hash, root))
-  loaded == tree || error("the files of the loaded ProximalBase at $root have the tree $loaded, not $tree")
+  loaded = something(git_tree_hash(root), UInt8[])
+  bytes2hex(loaded) == tree ||
+    error("the files of the loaded ProximalBase at $root have the tree $(bytes2hex(loaded)), not $tree")
   nothing
 end
 

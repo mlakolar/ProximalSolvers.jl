@@ -115,8 +115,6 @@ function setup_environment(args)
       error("the new environment's dependencies differ from benchmark/Project.toml")
     tree = pin.version === nothing ? check_pinned_manifest(environment, source, pin.url, pin.rev) :
       check_registered_manifest(environment, pin.version, pin.tree)
-    pin.version === nothing || bytes2hex(Pkg.GitTools.tree_hash(base.source)) == tree ||
-      error("the installed files of ProximalBase at $(base.source) do not have the tree $tree")
     println("ProximalBase source: ", pin.version === nothing ? "$(pin.url)#$(pin.rev)" : "registry, $(pin.version)")
     println("ProximalBase git-tree-sha1: ", tree)
     println("ProximalBase path: ", realpath(base.source))
