@@ -27,7 +27,17 @@ groups() = collect(H.CASE_GROUPS)
 catalog(suite = "quick"; deferred = false) = call(H.build_catalog, suite, groups(); deferred)
 spec(id) = only(filter(s -> s.meta.id == id, catalog("extended")))
 spec_deferred(id) = only(filter(s -> s.meta.id == id, catalog("extended"; deferred = true)))
-const PB_REV = "bc9e888d09e5fc3c3feb35905dd7a14e70657fa5"
+# The registered ProximalBase release that Manifest-v1.10.toml records.
+const PB_VERSION = "0.6.0"
+const PB_TREE = "f780890ef6213e143f0f8a3c180cce808f8bc9b1"
+const PB_URL = "https://github.com/mlakolar/ProximalBase.jl"
+# A development commit before that release and its tree, for the checks of a Git source.
+const OLD_REV = "bc9e888d09e5fc3c3feb35905dd7a14e70657fa5"
+const OLD_TREE = "e3aa6977485dbe9b40b7fd6bec8ae4742cc3a8f3"
+# A canary run on a ProximalBase commit declares it (CONTRIBUTING.md; test/aqua.jl checks the files).
+const CANARY_REV = get(ENV, "PS_CANARY_PROXIMALBASE_REV", "")
+const CANARY_TREE = get(ENV, "PS_CANARY_PROXIMALBASE_TREE", "")
+const CANARY = !isempty(CANARY_REV)
 const GROUP_VARIANTS = ("block-f32", "block-f64", "warm-block-f32", "warm-block-f64")
 const TWO_COLUMN_IDS = ["cd/group-lasso-m2/cd/$variant/call" for variant in GROUP_VARIANTS]
 
@@ -326,32 +336,149 @@ end
 end
 
 @testset "source identity checks" begin
+  root = dirname(@__DIR__)
   base = call(H.proximalbase_identity)
-  @test base.source == "git" && base.rev == PB_REV && base.slug_matches
-  @test call(H.check_proximalbase, base, "") === nothing
-  @test call(H.check_proximalbase, base, PB_REV) === nothing
-  @test_throws ErrorException call(H.check_proximalbase, base, "0"^40)
-  @test_throws ErrorException call(H.check_proximalbase, merge(base, (; rev = "master")), "")
-  @test_throws ErrorException call(H.check_proximalbase, merge(base, (; slug_matches = false)), "")
-  @test_throws ErrorException call(H.check_package_revision, dirname(@__DIR__), "0"^40)
-  # The loaded checkout's own pin is enforced without PS_EXPECTED_PROXIMALBASE_REV: another
-  # full commit and tree (a valid, installed ProximalBase 0.6) is refused, as are path and
-  # registry sources and a tree other than the one the committed manifests record.
-  pin = call(H.checkout_base_pin, dirname(@__DIR__))
-  @test pin.rev == PB_REV && pin.url == "https://github.com/mlakolar/ProximalBase.jl"
-  @test pin.trees == ["e3aa6977485dbe9b40b7fd6bec8ae4742cc3a8f3"] && base.tree in pin.trees
-  @test call(H.check_proximalbase, base, "", pin) === nothing
-  other = merge(base, (; rev = "eb74a914d779371a02e4a6637eaa724aeb66fdf5",
-                         tree = "d1da2065a3895cb90aa5d0dd1a008c482602bd00"))
-  @test call(H.check_proximalbase, other, "") === nothing          # no pin: historical modes
-  @test_throws ErrorException call(H.check_proximalbase, other, "", pin)
-  @test_throws ErrorException call(H.check_proximalbase, merge(base, (; url = "https://example.org/ProximalBase.jl")), "", pin)
-  @test_throws ErrorException call(H.check_proximalbase, merge(base, (; source = "path", rev = "", url = "")), "", pin)
-  @test_throws ErrorException call(H.check_proximalbase, merge(base, (; source = "registry", rev = "", url = "")), "", pin)
-  @test_throws ErrorException call(H.check_proximalbase, base, "", merge(pin, (; trees = ["0"^40])))
-  @test_throws ErrorException call(H.check_proximalbase, base, "", merge(pin, (; rev = "master")))
+  pin = call(H.checkout_base_pin, root)
+  refused(args...) = @test_throws ErrorException call(H.check_proximalbase, args...)
+  accepted(args...) = @test call(H.check_proximalbase, args...) === nothing
+  @test base.slug_matches
+  if CANARY
+    @test (base.source, base.url, base.rev, base.tree) == ("git", PB_URL, CANARY_REV, CANARY_TREE)
+    @test (pin.source, pin.url, pin.rev, pin.trees) == ("git", PB_URL, CANARY_REV, [CANARY_TREE])
+    accepted(base, CANARY_REV, pin)
+  else
+    @test (base.source, base.url, base.rev) == ("registry", "", "")
+    @test pin == (; source = "registry", url = "", rev = "", version = PB_VERSION, trees = [PB_TREE])
+    # Julia 1.10 uses the recorded release; later versions may resolve another 0.6 patch, which a
+    # formal run accepts only by its tree.
+    loaded = pkgversion(ProximalBase)
+    @test v"0.6.0" <= loaded < v"0.7.0-"
+    @test (loaded == VersionNumber(PB_VERSION)) == (base.tree == PB_TREE)
+    VERSION < v"1.11" && @test base.tree == PB_TREE
+    base.tree == PB_TREE ? accepted(base, "", pin) : refused(base, "", pin)
+    accepted(base, "", pin, base.tree)
+    refused(base, OLD_REV, pin)   # PS_EXPECTED_PROXIMALBASE_REV needs a Git source
+  end
+  @test_throws ErrorException call(H.check_package_revision, root, "0"^40)
+
+  # A checkout that records a registered release: only the registry entry with the recorded tree, or
+  # with the tree a campaign names, is accepted.
+  registry = (; root = "", source = "registry", url = "", rev = "", tree = PB_TREE, version = PB_VERSION,
+                loaded_version = PB_VERSION, manifest = "", slug_matches = true)
+  git = merge(registry, (; source = "git", url = PB_URL, rev = OLD_REV, tree = OLD_TREE))
+  release = (; source = "registry", url = "", rev = "", version = PB_VERSION, trees = [PB_TREE])
+  accepted(registry, "", release)
+  accepted(registry, "", release, PB_TREE)
+  refused(registry, "", release, OLD_TREE)
+  refused(registry, "", release, PB_TREE[1:12])
+  refused(merge(registry, (; tree = OLD_TREE)), "", release)
+  later = merge(registry, (; tree = OLD_TREE, version = "0.6.1", loaded_version = "0.6.1"))
+  refused(later, "", release)
+  accepted(later, "", release, OLD_TREE)
+  # a version that is not the tree's, not the loaded package's or not a release
+  refused(merge(registry, (; version = "0.6.91")), "", release)
+  refused(merge(registry, (; version = "0.6.91", loaded_version = "0.6.91")), "", release)
+  refused(merge(later, (; version = "0.6.2")), "", release, OLD_TREE)
+  refused(merge(later, (; version = "0.6.0-DEV", loaded_version = "0.6.0-DEV")), "", release, OLD_TREE)
+  refused(merge(registry, (; slug_matches = false)), "", release)
+  refused(merge(registry, (; source = "path", tree = "")), "", release)
+  refused(git, "", release)
+  refused(merge(git, (; tree = PB_TREE)), "", release)   # the same tree from Git
+  refused(git, "", release, OLD_TREE)
+
+  # A checkout with a Git source (the historical ones and a canary): exactly that URL, commit and tree.
+  source = (; source = "git", url = PB_URL, rev = OLD_REV, version = "", trees = [OLD_TREE])
+  accepted(git, "", source)
+  accepted(git, OLD_REV, source)
+  refused(git, "0"^40, source)
+  refused(git, "", source, OLD_TREE)
+  refused(merge(git, (; rev = "master")), "")
+  refused(merge(git, (; slug_matches = false)), "")
+  other = merge(git, (; rev = "eb74a914d779371a02e4a6637eaa724aeb66fdf5",
+                        tree = "d1da2065a3895cb90aa5d0dd1a008c482602bd00"))
+  accepted(other, "")          # no pin: historical modes
+  accepted(registry, "")
+  refused(registry, "", nothing, PB_TREE)
+  refused(other, "", source)
+  refused(merge(git, (; url = "https://example.org/ProximalBase.jl")), "", source)
+  refused(merge(git, (; source = "path", rev = "", url = "")), "", source)
+  refused(registry, "", source)
+  refused(git, "", merge(source, (; trees = ["0"^40])))
+  refused(git, "", merge(source, (; rev = "master")))
+
+  # The files of the loaded package, against its tree.
+  @test call(H.check_loaded_tree, base.root, base.tree) === nothing
+  mktempdir() do dir
+    copy = cp(base.root, joinpath(dir, "ProximalBase"))
+    file = joinpath(copy, "src", "ProximalBase.jl")
+    chmod(file, 0o644)
+    open(io -> println(io, "# edited"), file, "a")
+    @test_throws ErrorException call(H.check_loaded_tree, copy, base.tree)
+  end
+
+  # What a checkout pins, from its files.
+  mktempdir() do dir
+    project(text) = write(joinpath(dir, "Project.toml"), "name = \"ProximalSolvers\"\n" * text)
+    manifest(text) = write(joinpath(dir, "Manifest-v1.10.toml"), "[[deps.ProximalBase]]\n" * text)
+    compat(v) = project("[compat]\nProximalBase = \"$v\"\n")
+    historical() = for text in ("", "[compat]\nProximalBase = \"0.5.3\"\n",
+                                "[compat]\nProximalBase = \"0.6, 0.5\"\n")
+      project(text)
+      @test call(H.checkout_base_pin, dir) === nothing
+    end
+    historical()
+    compat("0.6")
+    @test_throws ErrorException call(H.checkout_base_pin, dir)   # a 0.6 checkout must record its release
+    manifest("version = \"$PB_VERSION\"\ngit-tree-sha1 = \"$PB_TREE\"\n")
+    @test call(H.checkout_base_pin, dir) == release
+    historical()                                                 # also with a local manifest
+    compat("0.6")
+    manifest("path = \"../ProximalBase.jl\"\nversion = \"$PB_VERSION\"\n")
+    @test_throws ErrorException call(H.checkout_base_pin, dir)
+    manifest("version = \"0.6.0-DEV\"\ngit-tree-sha1 = \"$OLD_TREE\"\nrepo-url = \"$PB_URL\"\nrepo-rev = \"$OLD_REV\"\n")
+    project("[sources]\nProximalBase = {url = \"$PB_URL\", rev = \"$OLD_REV\"}\n")
+    @test call(H.checkout_base_pin, dir) == source
+  end
   # The historical environment template is unchanged (Stage 2A verification reads it).
   @test occursin("ProximalBase = \"0.5\"", read(joinpath(BENCHMARK, "Project.toml"), String))
+end
+
+# benchmark/setup.jl `pinned`: what it takes from a checkout and what it requires of the new manifest.
+@testset "pinned setup" begin
+  S = Module(:BenchmarkSetup)
+  added = !("@stdlib" in LOAD_PATH)
+  added && push!(LOAD_PATH, "@stdlib")
+  try
+    Base.include(S, joinpath(BENCHMARK, "setup.jl"))
+  finally
+    added && filter!(!=("@stdlib"), LOAD_PATH)
+  end
+  entry(lines...) = "[[deps.ProximalBase]]\n" * join(lines, '\n') * "\n"
+  registered = ("version = \"$PB_VERSION\"", "git-tree-sha1 = \"$PB_TREE\"")
+  mktempdir() do dir
+    committed(lines...) = write(joinpath(dir, "Manifest-v1.10.toml"), entry(lines...))
+    created(lines...) = write(joinpath(dir, "Manifest.toml"), entry(lines...))
+    pinned(package = Dict()) = call(S.pinned_base, package, dir)
+    check() = call(S.check_registered_manifest, dir, VersionNumber(PB_VERSION), PB_TREE)
+    @test_throws ErrorException pinned()                    # no manifest
+    committed(registered...)
+    @test pinned() == (; url = "", rev = "", version = VersionNumber(PB_VERSION), tree = PB_TREE)
+    committed(registered..., "repo-rev = \"$OLD_REV\"")
+    @test_throws ErrorException pinned()
+    committed(registered[1])
+    @test_throws ErrorException pinned()
+    git(rev) = Dict("sources" => Dict("ProximalBase" => Dict("url" => PB_URL, "rev" => rev)))
+    @test pinned(git(OLD_REV)) == (; url = PB_URL, rev = OLD_REV, version = nothing, tree = "")
+    @test_throws ErrorException pinned(git("master"))
+    @test_throws ErrorException check()
+    created(registered...)
+    @test check() == PB_TREE
+    for lines in ((registered..., "repo-rev = \"$OLD_REV\""), ("version = \"0.6.1\"", registered[2]),
+                  (registered[1], "git-tree-sha1 = \"$OLD_TREE\""), (registered..., "path = \"x\""))
+      created(lines...)
+      @test_throws ErrorException check()
+    end
+  end
 end
 
 @testset "entry points refuse an unpinned ProximalBase" begin
@@ -363,8 +490,12 @@ end
   mktempdir() do dir
     cp(project, joinpath(dir, "Project.toml"))
     text = read(manifest, String)
-    @test occursin("repo-rev = \"$PB_REV\"", text)
-    write(joinpath(dir, basename(manifest)), replace(text, "repo-rev = \"$PB_REV\"" => "repo-rev = \"master\""))
+    tree = "git-tree-sha1 = \"$(call(H.proximalbase_identity).tree)\""
+    # on a registry entry, the revision alone makes the source a Git one
+    before, after = CANARY ? ("repo-rev = \"$CANARY_REV\"", "repo-rev = \"master\"") :
+      (tree, "$tree\nrepo-rev = \"master\"")
+    @test count(before, text) == 1
+    write(joinpath(dir, basename(manifest)), replace(text, before => after))
     for name in readdir(dirname(manifest))   # other manifests or preferences of the environment
       name in (basename(manifest), "Project.toml") || cp(joinpath(dirname(manifest), name), joinpath(dir, name))
     end
@@ -400,9 +531,13 @@ end
     ids = vcat(["cd/lasso/cd/dense-f64/call", "cd/lasso/cd/sparse-f32/call",
                 "gradient/lasso/pg/dense-f64/call", "gradient/lasso/pg/dense-f32/call"], TWO_COLUMN_IDS)
     selected = join(ids, ',')
+    # The resolved source by its commit or tree, which can be a later 0.6 patch than the recorded release.
+    base = call(H.proximalbase_identity)
+    expected = ("PS_EXPECTED_PROXIMALBASE_REV" => CANARY ? CANARY_REV : nothing,
+                "PS_EXPECTED_PROXIMALBASE_TREE" => CANARY ? nothing : base.tree)
     for id in TWO_COLUMN_IDS
       listing = joinpath(dir, "listing")
-      withenv("PS_OUTPUT" => out, "PS_CASES" => id, "PS_LIST" => "true") do
+      withenv("PS_OUTPUT" => out, "PS_CASES" => id, "PS_LIST" => "true", expected...) do
         @test redirect_stdio(() -> call(H.main); stdout = listing) == 0
       end
       @test first(split(only(readlines(listing)), '\t')) == id
@@ -410,7 +545,7 @@ end
     threads = LinearAlgebra.BLAS.get_num_threads()
     code = try
       withenv("PS_OUTPUT" => out, "PS_CASES" => selected, "PS_SAMPLES" => "5", "PS_SECONDS" => "0.001",
-              "PS_EXPECTED_PROXIMALBASE_REV" => PB_REV, "PS_LIST" => nothing) do
+              "PS_LIST" => nothing, expected...) do
         redirect_stdio(() -> call(H.main); stdout = devnull, stderr = devnull)
       end
     finally
@@ -420,8 +555,9 @@ end
     @test code in (0, 2)
     metafile = only(filter(endswith("-metadata.toml"), readdir(out; join = true)))
     meta = H.TOML.parsefile(metafile)
-    @test meta["finished"] && meta["cases"] == length(ids) && meta["proximalbase_rev"] == PB_REV
-    @test meta["proximalbase_source"] == "git" && meta["case_filter"] == selected
+    @test meta["finished"] && meta["cases"] == length(ids) && meta["proximalbase_rev"] == CANARY_REV
+    @test meta["proximalbase_tree_sha1"] == base.tree
+    @test meta["proximalbase_source"] == (CANARY ? "git" : "registry") && meta["case_filter"] == selected
     @test meta["harness_hash"] == call(H.fingerprint, BENCHMARK,
       [joinpath(BENCHMARK, f) for f in ("problems.jl", "certificates.jl", "cases.jl", "run.jl")])
     python = python311()

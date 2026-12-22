@@ -16,7 +16,7 @@ A **proximal operator** trades off staying near a proposed value and reducing a 
 \operatorname{soft}(z,t)=\operatorname{sign}(z)\max(|z|-t,0).
 ~~~
 
-For example, soft-thresholding `0.3` at threshold `0.5` gives `0`, while thresholding `-0.9` gives `-0.4`. The exact zero is the key to lasso sparsity. ProximalBase provides the [losses and penalties](https://mlakolar.github.io/ProximalBase.jl/dev/) used here.
+For example, soft-thresholding `0.3` at threshold `0.5` gives `0`, while thresholding `-0.9` gives `-0.4`. The exact zero is the key to lasso sparsity. ProximalBase provides the [losses and penalties](https://mlakolar.github.io/ProximalBase.jl/stable/) used here.
 
 ## The small problem inside the large one
 

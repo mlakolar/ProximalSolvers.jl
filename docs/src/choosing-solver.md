@@ -302,7 +302,7 @@ See [Sparse logistic regression with ADMM](@ref), [LA-01](@ref) and the
 CD solves group lasso on a `BlockIterate` with `GroupNormL2`, as in the
 [group example above](#Group-lasso-with-block-coordinate-descent).
 It also supports one-dimensional
-[ProximalBase SparseIterate](https://mlakolar.github.io/ProximalBase.jl/dev/)
+[ProximalBase SparseIterate](https://mlakolar.github.io/ProximalBase.jl/stable/)
 coefficient storage. It tracks active coefficients while the design remains
 dense, which can be useful for a sparse fit. In the
 [worked sparse-iterate example](examples/problems/lasso.md#Coordinate-descent-on-a-SparseIterate),

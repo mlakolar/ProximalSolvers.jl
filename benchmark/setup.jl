@@ -2,15 +2,23 @@ using Pkg, TOML
 
 const SHA1_HEX = r"^[0-9a-f]{40}$"
 
-# The exact ProximalBase source pinned by the checkout's root Project.toml (url and full
-# commit). A branch name or a short revision moves, so it is refused.
-function pinned_base(package)
+# The exact ProximalBase pinned by the checkout: the registered release in its Manifest-v1.10.toml
+# (version and tree), or, when its root Project.toml has a `[sources]` entry for ProximalBase, that
+# url and full commit. A branch name or a short revision moves, so it is refused.
+function pinned_base(package, checkout)
   source = get(get(package, "sources", Dict()), "ProximalBase", nothing)
+  if source === nothing
+    entry = manifest_base(joinpath(checkout, "Manifest-v1.10.toml"))
+    entry !== nothing && !any(key -> haskey(entry, key), ("path", "repo-url", "repo-rev")) &&
+      haskey(entry, "version") && occursin(SHA1_HEX, get(entry, "git-tree-sha1", "")) ||
+      error("PROXIMALBASE_SPEC=pinned needs a registered ProximalBase in the checkout's Manifest-v1.10.toml or a [sources] entry in its Project.toml")
+    return (; url = "", rev = "", version = VersionNumber(entry["version"]), tree = String(entry["git-tree-sha1"]))
+  end
   source isa AbstractDict && haskey(source, "url") && haskey(source, "rev") ||
-    error("PROXIMALBASE_SPEC=pinned needs a [sources] ProximalBase url and rev in the checkout's Project.toml")
+    error("PROXIMALBASE_SPEC=pinned needs a url and rev in the checkout's [sources] ProximalBase")
   occursin(SHA1_HEX, source["rev"]) ||
     error("the checkout pins ProximalBase to \"$(source["rev"])\", not a full commit; refusing a moving revision")
-  String(source["url"]), String(source["rev"])
+  (; url = String(source["url"]), rev = String(source["rev"]), version = nothing, tree = "")
 end
 
 # The ProximalBase entry of a manifest (formats 1 and 2), or nothing.
@@ -37,6 +45,15 @@ function check_pinned_manifest(environment, source, url, rev)
   tree
 end
 
+# The new manifest must record the registered release with the registry tree of the checkout's manifest.
+function check_registered_manifest(environment, version, tree)
+  entry = manifest_base(joinpath(environment, "Manifest.toml"))
+  entry !== nothing && !any(key -> haskey(entry, key), ("path", "repo-url", "repo-rev")) &&
+    get(entry, "version", "") == string(version) && get(entry, "git-tree-sha1", "") == tree ||
+    error("the new manifest does not record the registered ProximalBase $version with tree $tree")
+  tree
+end
+
 function setup_environment(args)
   length(args) == 3 ||
     error("usage: julia benchmark/setup.jl PS_CHECKOUT NEW_ENV PROXIMALBASE_SPEC (a version, a ProximalBase checkout, or pinned)")
@@ -57,13 +74,13 @@ function setup_environment(args)
       error("PROXIMALBASE_SPEC must name a version, a ProximalBase checkout or pinned")
   end
   if pinned
-    # Current-core mode (#110): the checkout's exact ProximalBase source and compat, so the
-    # environment never resolves to another release or a moving branch. benchmark/Project.toml
+    # Current-core mode (#110, #550): the checkout's exact ProximalBase release or source and its
+    # compat, so the environment never resolves to another release or a moving branch. benchmark/Project.toml
     # itself is unchanged, and the version and path modes still copy its compat.
-    url, rev = pinned_base(package)
+    pin = pinned_base(package, source)
     base_compat = package["compat"]["ProximalBase"]
     delete!(project["compat"], "ProximalBase")
-    # Both return below, by the add of the pinned source and by the develop; listed before
+    # Both return below, by the add of the pinned ProximalBase and by the develop; listed before
     # them, ProximalSolvers would resolve from the registry, which has no 0.6-compatible release.
     deps = copy(project["deps"])
     delete!(project["deps"], "ProximalSolvers")
@@ -76,8 +93,9 @@ function setup_environment(args)
     TOML.print(io, project)
   end
   Pkg.activate(environment)
-  # The pinned source goes first: the registry has no ProximalBase that the checkout accepts.
-  pinned && Pkg.add(Pkg.PackageSpec(name = "ProximalBase", url = url, rev = rev))
+  # The pin goes first, so that developing the checkout cannot select another ProximalBase.
+  pinned && Pkg.add(pin.version === nothing ? Pkg.PackageSpec(name = "ProximalBase", url = pin.url, rev = pin.rev) :
+                    Pkg.PackageSpec(name = "ProximalBase", version = pin.version))
   Pkg.develop(path = source)
   if pinned
     Pkg.compat("ProximalBase", base_compat)
@@ -95,8 +113,9 @@ function setup_environment(args)
   if pinned
     TOML.parsefile(target)["deps"] == deps ||
       error("the new environment's dependencies differ from benchmark/Project.toml")
-    tree = check_pinned_manifest(environment, source, url, rev)
-    println("ProximalBase source: ", url, "#", rev)
+    tree = pin.version === nothing ? check_pinned_manifest(environment, source, pin.url, pin.rev) :
+      check_registered_manifest(environment, pin.version, pin.tree)
+    println("ProximalBase source: ", pin.version === nothing ? "$(pin.url)#$(pin.rev)" : "registry, $(pin.version)")
     println("ProximalBase git-tree-sha1: ", tree)
     println("ProximalBase path: ", realpath(base.source))
   end

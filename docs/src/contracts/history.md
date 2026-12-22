@@ -75,10 +75,9 @@ At the migration baseline, the exact ProximalBase pin is
 `7d5d1e006b02814fb28f8cfb5eca20a05d73ee9e`. The private `SparseIterate` contract
 is unchanged and PR #237's group/workspace migration is not imported.
 
-ProximalBase's linked `/dev/` documentation follows its evolving `master`, while
-ProximalSolvers uses a fixed dependency commit, so details can differ. Consult the
-exact pinned source and [installation guide](../getting-started.md) for
-compatibility.
+At that baseline, ProximalBase's linked `/dev/` documentation followed its evolving `master`, while
+ProximalSolvers used a fixed dependency commit, so details could differ. The
+[installation guide](../getting-started.md) states the current dependency.
 
 The preserved analysis policy runs isolated exact-source paired diagnostics against
 ProximalBase A `e8a45a8a6ffe2a6f92d83c4c77d62a9b7631e291` and frozen
@@ -89,6 +88,11 @@ C0 and the provenance audit describe the independent full-suite mathematical and
 behavioral tests. These identifiers and requirements are provenance for that
 analysis; the documentation migration does not change dependency pins or claim
 a new diagnostic run.
+
+Since [#550](https://github.com/mlakolar/ProximalSolvers.jl/issues/550), ProximalSolvers takes ProximalBase 0.6 from the General registry instead of a fixed
+commit, and `Manifest-v1.10.toml` records the release and its registry tree. The current side of the
+paired diagnostics uses the source of that release, fetched by its tag and accepted only with that tree.
+The frozen side is unchanged.
 
 **Applies to.** Pinned-source and paired-analysis provenance retained from the implementation notes.
 

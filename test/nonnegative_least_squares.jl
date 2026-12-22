@@ -76,6 +76,15 @@ end
     @test beta ≈ T[1.2, 0, 0] atol=tol rtol=0
   end
 
+  @testset "A multiple of the indicator is the indicator" begin
+    # ProximalBase 0.6 returns the indicator itself, so this is the same problem and not a scaled penalty.
+    @test 2 * g === g
+    f = LeastSquaresLoss(y, X)
+    a, b = fill(T(0.3), 4), fill(T(0.3), 4)
+    ra, rb = solve!(a, f, g, method), solve!(b, f, 2 * g, method)
+    @test a == b && ra.minimum == rb.minimum && ra.iterations == rb.iterations
+  end
+
   @testset "Refusals before writes" begin
     f = LeastSquaresLoss(y, X)
     start = fill(T(0.3), 4)
@@ -86,7 +95,7 @@ end
         (copy(start), LeastSquaresLoss(y, sparse(X)), g, method),
         (copy(start), LeastSquaresLoss(hcat(y, y), X), g, method),
         (copy(start), f, g, AccProxGradDescent()),
-        (copy(start), f, 2 * g, method),
+        (copy(start), f, 2 * NormL1Nonneg(T(0.1)), method),
         (copy(start), zero(T) * f, g, method),
         (copy(start), SqrtLeastSquaresLoss(y, X), g, method),
         (ones(BigFloat, 4), f, g, method),

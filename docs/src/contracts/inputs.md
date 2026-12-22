@@ -101,6 +101,11 @@ The caller's penalty is unchanged. [IN-03](@ref) defines the working penalty for
 weighted `ElasticNet` in CD, PGD and APG. ADMM has its own scalar-parameter rules
 in [ADM-01](@ref).
 
+`Scaled` penalties are refused. A nonnegative multiple of `IndNonnegative`, `IndBox`,
+`IndBallLinf`, `IndBallL1` or `IndBallL2` is not a `Scaled` penalty: ProximalBase returns the
+indicator itself for `a * g`, `g * a` and `Scaled(g, a)`, so such a call is the call with `g`, under the
+rules of [IN-07](@ref), [IN-08](@ref) or [IN-12](@ref).
+
 For `Scaled(LeastSquaresLoss(...), s)`, the supported loss scale is either:
 
 - a positive finite `Float32` or `Float64` that converts to a finite nonzero `T`, including
@@ -155,9 +160,9 @@ g = NormL1(lambda)
 
 **Code.** `src/solve.jl`: `_scalar_parameter`, `_check_loss_scale`, `_loss_scale_error`; `src/utils.jl`: `_working_gradient_penalty`, `_converted_penalty`, called by the public PGD and APG entry points; `src/cd/leastsquares.jl`: `LSModel`; `src/solvers/image_models.jl`: scale consumers.
 
-**Tests.** `test/core_regressions.jl`, “Working ℓ₁ levels”, compares mixed and explicitly converted PGD/APG solves, checks independent objectives and covers pre-write refusals. `test/norml2_pgd.jl` checks that PGD and APG produce identical coefficients and reported objectives on the tested `Float32` problem with a `Float64` level and with that level explicitly converted to `Float32`. `test/core_contracts.jl`, `test/cd_numerics.jl`, `test/initial_curvature.jl`, `test/stopping_scale.jl`; ridge construction/validation in `test/cd_elasticnet.jl`, including negative/NaN constructors, an infinite level and Float32 conversions of `1e-60` and `1e40`, plus supported zero and mixed-scalar levels.
+**Tests.** `test/core_regressions.jl`, “Working ℓ₁ levels”, compares mixed and explicitly converted PGD/APG solves, checks independent objectives and covers pre-write refusals. `test/norml2_pgd.jl` checks that PGD and APG produce identical coefficients and reported objectives on the tested `Float32` problem with a `Float64` level and with that level explicitly converted to `Float32`. `test/core_contracts.jl`, `test/cd_numerics.jl`, `test/initial_curvature.jl`, `test/stopping_scale.jl`; ridge construction/validation in `test/cd_elasticnet.jl`, including negative/NaN constructors, an infinite level and Float32 conversions of `1e-60` and `1e40`, plus supported zero and mixed-scalar levels. `test/nonnegative_least_squares.jl` checks with PGD that `2 * IndNonnegative()` is the indicator and gives the identical solve, and `test/cd_nonnegative.jl` checks the same with CD for `Scaled(IndNonnegative(), 2)`; both check that `NormL1Nonneg` scaled by 2 is refused. The other indicators need no separate test here: the solver receives the same object.
 
-**Sources.** `docs/src/numerics.md:L743`, `docs/src/numerics.md:L783`, `docs/src/support.md:L316`, `docs/src/support.md:L323`, `docs/src/support.md:L327`, `docs/src/support.md:L330`, `docs/src/support.md:L334`, `docs/src/developer/implementation-notes.md:L7`, `docstring:src/solvers/proximal_gradient_descent.jl:L296`, `docs/src/getting-started.md:L119`. The unweighted nonnegative-lasso level gate is added by [upstream #413 at fd45a42](https://github.com/mlakolar/ProximalSolvers.jl/commit/fd45a4274222e7cfe8f329c1dacd41ec26bfc2c8). Ridge reuses [`_scalar_parameter` at 217cde72](https://github.com/mlakolar/ProximalSolvers.jl/blob/217cde72cad2b324e174012accc949da59c1bba5/src/solve.jl#L11-L21), called by [its new penalty branch](https://github.com/mlakolar/ProximalSolvers.jl/blob/217cde72cad2b324e174012accc949da59c1bba5/src/solve.jl#L75-L79).
+**Sources.** `docs/src/numerics.md:L743`, `docs/src/numerics.md:L783`, `docs/src/support.md:L316`, `docs/src/support.md:L323`, `docs/src/support.md:L327`, `docs/src/support.md:L330`, `docs/src/support.md:L334`, `docs/src/developer/implementation-notes.md:L7`, `docstring:src/solvers/proximal_gradient_descent.jl:L296`, `docs/src/getting-started.md:L119`. Multiples of indicators: [ProximalBase #1080](https://github.com/mlakolar/ProximalBase.jl/issues/1080), in ProximalBase 0.6.0. The unweighted nonnegative-lasso level gate is added by [upstream #413 at fd45a42](https://github.com/mlakolar/ProximalSolvers.jl/commit/fd45a4274222e7cfe8f329c1dacd41ec26bfc2c8). Ridge reuses [`_scalar_parameter` at 217cde72](https://github.com/mlakolar/ProximalSolvers.jl/blob/217cde72cad2b324e174012accc949da59c1bba5/src/solve.jl#L11-L21), called by [its new penalty branch](https://github.com/mlakolar/ProximalSolvers.jl/blob/217cde72cad2b324e174012accc949da59c1bba5/src/solve.jl#L75-L79).
 
 ## [IN-03 Weighted lasso and weighted elastic-net inputs, and rounded coefficients](@id IN-03)
 
@@ -351,7 +356,7 @@ is allowed, as is a subnormal converted level under [IN-02](@ref).
 
 For `NormL1Nonneg`, `g.w` must be `nothing`. An explicit weight vector is refused
 even when all its entries are one. APG, a `SparseIterate`, `BlockIterate` or `Matrix`
-coefficient, matrix responses, square-root loss, `Scaled` penalties and
+coefficient, matrix responses, square-root loss, `Scaled` penalties ([IN-02](@ref)) and
 general penalty compositions are unsupported for these problems. `CDSolver` on a
 `SparseIterate` is deferred: its gate refuses these penalties before any copy of the
 coefficients or RNG draw. These refusals precede writes. No intercept is fitted.
@@ -374,7 +379,7 @@ checks feasibility, the objective and a separately computed constrained KKT resi
 
 **Code.** `src/solve.jl`: `_check_penalty` with `kind = :pgd` or `:cd`, `_check_problem`, `_check_owner_problem` (the `SparseIterate` refusal); `src/solvers/proximal_gradient_descent.jl`: the PGD `solve!` gate; `src/utils.jl`: `_converted_penalty` and the dedicated stationarity dispatch; `src/cd/models.jl`: `_coordinate_minimizer`; `src/cd/leastsquares.jl`: `_exceptional_step`.
 
-**Tests.** `test/cd_nonnegative.jl` covers CD in both precisions: the testsets "closed forms", "single coordinates", "correlated and p > n designs against a BigFloat reference and PGD" (an independent BigFloat constrained KKT score and objective), "the default tolerance reaches the external score bound", "NormL1Nonneg(0) is IndNonnegative()", "starts", "flat columns", "orders", "refusals before any write or RNG draw" (negative and negative subnormal starts, weighted penalties, invalid levels, `SparseIterate`, `BlockIterate`, `Matrix`, square-root loss, `Scaled` penalties, mixed types and aliasing), "X and y are not modified", "rollback" and the allocation comparison with `NormL1`. `test/nonnegative_lasso.jl` covers Float32 and Float64 identity-design references, zero and positive feasible starts, native/Float64/zero levels, objective and minimizer identity, a correlated design, and unchanged inputs after invalid levels, negative starts, weighted penalties and unsupported methods/storage/losses. `examples/problems/nonnegative_lasso.jl` independently checks its fitted example and both-precision exact controls. `test/nonnegative_least_squares.jl` checks direct indicator support with both precisions, scaled and unscaled loss, zero and positive starts, and refusals before writes for invalid data, aliasing, unsupported owners, losses and solvers.
+**Tests.** `test/cd_nonnegative.jl` covers CD in both precisions: the testsets "closed forms", "single coordinates", "correlated and p > n designs against a BigFloat reference and PGD" (an independent BigFloat constrained KKT score and objective), "the default tolerance reaches the external score bound", "NormL1Nonneg(0) is IndNonnegative()", "starts", "flat columns", "orders", "refusals before any write or RNG draw" (negative and negative subnormal starts, weighted penalties, invalid levels, `SparseIterate`, `BlockIterate`, `Matrix`, square-root loss, `Scaled(NormL1Nonneg)`, mixed types and aliasing), "X and y are not modified", "rollback" and the allocation comparison with `NormL1`. `test/nonnegative_lasso.jl` covers Float32 and Float64 identity-design references, zero and positive feasible starts, native/Float64/zero levels, objective and minimizer identity, a correlated design, and unchanged inputs after invalid levels, negative starts, weighted penalties and unsupported methods/storage/losses. `examples/problems/nonnegative_lasso.jl` independently checks its fitted example and both-precision exact controls. `test/nonnegative_least_squares.jl` checks direct indicator support with both precisions, scaled and unscaled loss, zero and positive starts, and refusals before writes for invalid data, aliasing, unsupported owners, losses and solvers.
 
 **Sources.** Added after the frozen documentation inventory by [upstream #413 at fd45a42](https://github.com/mlakolar/ProximalSolvers.jl/commit/fd45a4274222e7cfe8f329c1dacd41ec26bfc2c8): [input and refusal gates](https://github.com/mlakolar/ProximalSolvers.jl/blob/fd45a4274222e7cfe8f329c1dacd41ec26bfc2c8/src/solve.jl), [the support statement](https://github.com/mlakolar/ProximalSolvers.jl/blob/fd45a4274222e7cfe8f329c1dacd41ec26bfc2c8/docs/src/support.md#nonnegative-lasso-with-proximal-gradient-descent), and [regression coverage](https://github.com/mlakolar/ProximalSolvers.jl/blob/fd45a4274222e7cfe8f329c1dacd41ec26bfc2c8/test/nonnegative_lasso.jl).
 
@@ -397,7 +402,7 @@ must form valid intervals and be disjoint from the coefficient storage.
 Treat the stored bounds as read-only during a solve.
 
 Use `IndBallL2(r)` for four coefficients and a finite nonnegative radius
-of the same type `T`. At the pinned ProximalBase revision, the rounded
+of the same type `T`. In ProximalBase 0.6.0, the rounded
 projection is checked and corrected for ordinary trial sums of squares and
 positive radii of at least `2sqrt(4floatmin(T) / eps(T))`. Zero radius gives
 the singleton at zero.

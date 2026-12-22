@@ -14,31 +14,36 @@ Peak memory is recorded only as process-wide `maxrss_bytes`, not per case.
 Master's core is `CDSolver` (dense `Vector` or vector `SparseIterate` for least-squares
 lasso, and `BlockIterate` for group lasso), `ProximalGradientDescent`, and
 `AccProxGradDescent` (both with dense `Vector` for least-squares lasso), all on
-Float32/Float64. ProximalBase is pinned to an exact development commit in the root
-`Project.toml` `[sources]`.
+Float32/Float64. ProximalBase is a registered 0.6 release; `Manifest-v1.10.toml` records
+the version and registry tree that formal runs use on every Julia version.
 From the package root, with Julia 1.10 or later and Python 3.11 or later:
 
 ```sh
 julia benchmark/setup.jl "$PWD" benchmark/results/env-quick pinned
-JULIA_NUM_THREADS=1 PS_EXPECTED_PROXIMALBASE_REV=bc9e888d09e5fc3c3feb35905dd7a14e70657fa5 \
-  julia --project=benchmark/results/env-quick benchmark/run.jl
+JULIA_NUM_THREADS=1 julia --project=benchmark/results/env-quick benchmark/run.jl
 python3 benchmark/validate.py benchmark/results benchmark/results/validation.json
 python3 benchmark/summarize.py benchmark/results benchmark/results/summary
 ```
 
-`pinned` takes the checkout's exact ProximalBase source (URL and full commit; a branch name
-or short revision is refused) and its ProximalBase compat; the other dependencies come from
+`pinned` takes the checkout's exact ProximalBase and its ProximalBase compat. That is the release in
+`Manifest-v1.10.toml`, or, for a checkout whose root `Project.toml` has a `[sources]` entry for ProximalBase
+(revisions before #550 and canary checkouts), that URL and full commit; a branch name or short revision is
+refused. The other dependencies come from
 `benchmark/Project.toml`, which keeps its ProximalBase 0.5 compat for the historical
-environments (Stage 2A verification reads it; the registered-release cleanup is #225). The
-pinned source is added before the checkout is developed, which Julia 1.10 needs because it
-ignores `[sources]`. Setup prints the ProximalBase source, git-tree-sha1 and loaded path, and
-refuses a manifest whose tree differs from the one the checkout's committed manifest records
-for the same commit.
+environments (Stage 2A verification reads it; its cleanup is #225). ProximalBase is added before the
+checkout is developed, so that the resolver keeps the pin and Julia 1.10, which ignores `[sources]`, gets
+it too. Setup prints the ProximalBase source, git-tree-sha1 and loaded path, and refuses a manifest whose
+tree differs from the one the checkout's committed manifest records for the same release or commit.
 
 At startup `run.jl` reads the active manifest's ProximalBase entry and refuses a git source at
 a moving revision and a git or registry source loaded from another directory than its tree's
-depot directory (exit 3, no records). When the loaded checkout pins ProximalBase in its root
-`Project.toml`, the loaded ProximalBase must be a git entry at exactly that URL and commit,
+depot directory (exit 3, no records). When the loaded checkout records a registered release, the
+loaded ProximalBase must be a registry entry with that release's version and tree, and the loaded files
+must have that Git tree. A checkout whose compat is 0.6 or later and that records no release is refused. A campaign on another registered
+release fixes it with `PS_EXPECTED_PROXIMALBASE_TREE` (a full tree hash), which replaces the recorded tree
+(take it from the registry: the runner checks the loaded files against it, not the registry)
+and is refused for any other kind of checkout. When the checkout instead pins ProximalBase in its root
+`Project.toml` `[sources]`, the loaded ProximalBase must be a git entry at exactly that URL and commit,
 with the tree the checkout's committed manifests record; this needs no setting, so an
 environment changed after setup (for example by `Pkg.add` of another commit, which Julia 1.10
 allows because it ignores `[sources]`) is refused. Checkouts without a pin (historical
@@ -47,7 +52,8 @@ before it builds any case. `PS_EXPECTED_PROXIMALBASE_REV` additionally
 requires a git source at exactly that commit, and `PS_EXPECTED_PACKAGE_REVISION` requires the loaded checkout to be that
 commit with no tracked or untracked change in `Project.toml`, `src` or `ext`. Start metadata
 records the manifest entry (`proximalbase_source`, `_url`, `_rev`, `_tree_sha1`, `_path`,
-`active_manifest`), the checkout's pin (`required_proximalbase_rev`), the declared `capabilities` and the number of `deferred_cases`.
+`active_manifest`), the checkout's pin (`required_proximalbase_rev`, or
+`required_proximalbase_version` for a release, with `required_proximalbase_trees`), `expected_proximalbase_tree`, the declared `capabilities` and the number of `deferred_cases`.
 
 The historical modes are unchanged: a version (`0.5.4`) or a ProximalBase checkout path copy
 the compat of `benchmark/Project.toml`, for full-package checkouts such as Stack A `b0de3f7`.
@@ -454,9 +460,8 @@ IDs and `*` to `call` and `workspace`.
 Use one fixed harness copy from the same root, with two fresh environments and the same ProximalBase spec.
 For the current core, use clean checkouts of committed revisions (for example `git worktree add
 --detach DIR COMMIT`), the harness of a committed checkout outside both, `base_spec=pinned`, and add
-`PS_EXPECTED_PACKAGE_REVISION="$(git -C "$checkout" rev-parse HEAD)"` and
-`PS_EXPECTED_PROXIMALBASE_REV=<the pinned commit>` to the run line below; both revisions must pin
-the same ProximalBase commit, or `compare.py` refuses the different `proximalbase_hash`.
+`PS_EXPECTED_PACKAGE_REVISION="$(git -C "$checkout" rev-parse HEAD)"` to the run line below; both
+revisions must record the same ProximalBase release or commit, or `compare.py` refuses the different `proximalbase_hash`.
 
 ```sh
 before=/absolute/path/to/before
@@ -542,7 +547,9 @@ python3 benchmark/admm_compare.py "$archive_out" "$current_out" "$comparison" \
   --after-ps "$current_ps" --after-pb "$current_pb"
 ```
 
-This comparison matches inputs and accuracy targets and attributes the timing
+`--before-pb` and `--after-pb` take the Git commit of an arm that uses a source pin, or
+`registry:TREE` with the full tree hash (`proximalbase_tree_sha1` in the records) of an arm on a
+registered release. This comparison matches inputs and accuracy targets and attributes the timing
 ratio to the whole stack. The per-repetition harness hash includes
 `benchmark/admm.jl`. Keep the harness commit with the records.
 

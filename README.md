@@ -15,7 +15,7 @@ The current GitHub **development** version solves
  +\lambda\lVert\beta\rVert_1.
 ```
 
-It uses [ProximalBase.jl](https://mlakolar.github.io/ProximalBase.jl/dev/)
+It uses [ProximalBase.jl](https://mlakolar.github.io/ProximalBase.jl/stable/)
 for losses, penalties and coefficient storage. The registered release may
 offer a different API; use the [development installation instructions](https://mlakolar.github.io/ProximalSolvers.jl/dev/getting-started/)
 for the version described here.

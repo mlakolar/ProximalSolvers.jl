@@ -22,6 +22,35 @@ function pinned_revision(root)
   exact_sha(get(source, "rev", nothing), "ProximalBase revision")
 end
 
+has_source(root) =
+  haskey(get(TOML.parsefile(joinpath(root, "Project.toml")), "sources", Dict()), "ProximalBase")
+
+# The registered ProximalBase release of a checkout without a source override: the version and the
+# registry tree in its tracked Manifest-v1.10.toml.
+function registered_release(root)
+  has_source(root) && error("a source override replaces the registered ProximalBase in $root")
+  entry = only(TOML.parsefile(joinpath(root, "Manifest-v1.10.toml"))["deps"]["ProximalBase"])
+  any(key -> haskey(entry, key), ("path", "repo-url", "repo-rev", "repo-subdir")) &&
+    error("Manifest-v1.10.toml does not take ProximalBase from the registry")
+  version = VersionNumber(entry["version"])
+  isempty(version.prerelease) && isempty(version.build) || error("ProximalBase $version is not a release")
+  (; version, tree = exact_sha(get(entry, "git-tree-sha1", nothing), "ProximalBase tree"))
+end
+
+git_tree(root) = readchomp(`git -C $root rev-parse $("HEAD^{tree}")`)
+
+# The checkout at pb_root is the ProximalBase that the ProximalSolvers checkout at ps_root declares:
+# its pinned commit, or the source tree of its registered release.
+function check_base(ps_root, pb_root, pb_sha)
+  if has_source(ps_root)
+    pinned_revision(ps_root) == pb_sha || error("PS/PB pin mismatch")
+  else
+    release = registered_release(ps_root)
+    git_tree(pb_root) == release.tree || error("PB checkout is not the registered tree of $(release.version)")
+  end
+  nothing
+end
+
 function source_digest(root)
   files = ["Project.toml"]
   for (dir, _, names) in walkdir(joinpath(root, "src")), name in names
@@ -199,13 +228,30 @@ function compare_records(a, b; io::IO = stdout)
   length(left)
 end
 
-function fetch_checkout(url, revision, destination)
-  revision = exact_sha(revision, "fetched revision")
+function fetch_ref(url, ref, destination)
   run(`git init --quiet $destination`)
   run(`git -C $destination remote add origin $url`)
-  run(`git -C $destination fetch --quiet --depth=1 origin $revision`)
+  run(`git -C $destination fetch --quiet --depth=1 origin $ref`)
   run(`git -C $destination checkout --quiet --detach FETCH_HEAD`)
+end
+
+function fetch_checkout(url, revision, destination)
+  revision = exact_sha(revision, "fetched revision")
+  fetch_ref(url, revision, destination)
   checkout_identity(destination, revision)
+end
+
+# Fetch the ProximalBase that the checkout at `root` declares and return its commit. A release is
+# fetched by its tag, which can move, and accepted only with the registry's tree.
+function fetch_base(root, destination)
+  if has_source(root)
+    fetch_checkout(PB_URL, pinned_revision(root), destination)
+  else
+    fetch_ref(PB_URL, "refs/tags/v$(registered_release(root).version)", destination)
+  end
+  revision = exact_sha(readchomp(`git -C $destination rev-parse HEAD`), "ProximalBase revision")
+  check_base(root, destination, revision)
+  revision
 end
 
 const SETUP = raw"""
@@ -217,14 +263,13 @@ Pkg.instantiate()
 
 function run_pair(root = ROOT)
   # Never use neighboring development checkouts or decide to skip from a version string.
-  pb_b = pinned_revision(root)
   ps_b = exact_sha(readchomp(`git -C $root rev-parse HEAD`), "current PS revision")
   current_identity = checkout_identity(root, ps_b)
   mktempdir() do work
     ps_a_root, pb_a_root, pb_b_root = (joinpath(work, name) for name in ("ps-A", "pb-A", "pb-B"))
     fetch_checkout(PS_URL, PS_A, ps_a_root)
     fetch_checkout(PB_URL, PB_A, pb_a_root)
-    fetch_checkout(PB_URL, pb_b, pb_b_root)
+    pb_b = fetch_base(root, pb_b_root)
     pinned_revision(ps_a_root) == PB_A || error("frozen PS extraction pin changed")
     documents = Dict{String, Any}()
     for (label, ps_root, ps_sha, pb_root, pb_sha) in

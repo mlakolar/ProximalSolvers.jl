@@ -4,7 +4,7 @@
 #
 # Resolves, in a temporary environment, this package (developed from the checkout) with its
 # test dependencies, without precompiling, and prints the Julia version and every resolved
-# package version, then `name=environment-<julia>-<policy>-<digest>` (also to $GITHUB_OUTPUT),
+# package version with its tree hash (none for a standard library), then `name=environment-<julia>-<policy>-<digest>` (also to $GITHUB_OUTPUT),
 # where <julia> is $JULIA_CHANNEL (the CI matrix version) or the running version. Full runs that
 # are not for a pull request record that name as an artifact; a scheduled run computes it again
 # and skips the full tier only if an earlier passing full run on the same commit recorded the
@@ -47,7 +47,7 @@ function resolved_lines()
   lines = ["julia $(VERSION)"]
   for (uuid, info) in Pkg.dependencies()
     info.name == project["name"] && continue
-    push!(lines, "$(info.name) $(uuid) $(info.version)")
+    push!(lines, rstrip("$(info.name) $(uuid) $(info.version) $(something(info.tree_hash, ""))"))
   end
   return sort!(lines)
 end

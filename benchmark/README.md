@@ -39,8 +39,7 @@ PS_LIST=true julia --project=benchmark/results/env benchmark/run.jl
 PS_SUITE=extended PS_LIST=true julia --project=benchmark/results/env benchmark/run.jl
 # Extended: 100 deferred historical cases, with missing capabilities
 PS_SUITE=extended PS_LIST=deferred julia --project=benchmark/results/env benchmark/run.jl
-JULIA_NUM_THREADS=1 PS_EXPECTED_PROXIMALBASE_REV=bc9e888d09e5fc3c3feb35905dd7a14e70657fa5 \
-  julia --project=benchmark/results/env benchmark/run.jl
+JULIA_NUM_THREADS=1 julia --project=benchmark/results/env benchmark/run.jl
 python3 benchmark/validate.py benchmark/results benchmark/results/validation.json
 python3 benchmark/summarize.py benchmark/results benchmark/results/summary
 
@@ -77,11 +76,12 @@ supported and deferred cases, local exploration with `local.jl`, certificates an
 phases, the fixed workloads of #103–#109, revision comparisons with A/A controls, record formats,
 provenance, exit codes and restoring a solver.
 
-**Current core.** `setup.jl CHECKOUT ENV pinned` builds an environment from the checkout's exact
-ProximalBase pin (URL and full commit of the root `Project.toml` `[sources]`) on Julia 1.10 and
-current stable; `benchmark/Project.toml` keeps ProximalBase 0.5 for the historical modes. `run.jl`
-refuses a ProximalBase other than the loaded checkout's pin (URL, commit and committed manifest
-tree), at a moving revision or outside its manifest tree, records its manifest identity, and checks `PS_EXPECTED_PROXIMALBASE_REV` and `PS_EXPECTED_PACKAGE_REVISION` when set.
+**Current core.** `setup.jl CHECKOUT ENV pinned` builds an environment with the registered ProximalBase
+release that the checkout's `Manifest-v1.10.toml` records (or, for a checkout with a `[sources]` entry, that
+URL and full commit) on Julia 1.10 and current stable; `benchmark/Project.toml` keeps ProximalBase 0.5 for the
+historical modes. `run.jl` refuses a ProximalBase other than that release (by its registry tree) or commit, at a
+moving revision or outside its manifest tree, records its manifest identity, and checks
+`PS_EXPECTED_PROXIMALBASE_TREE`, `PS_EXPECTED_PROXIMALBASE_REV` and `PS_EXPECTED_PACKAGE_REVISION` when set.
 `cases.jl` declares the core's capabilities. With all groups selected, the default quick suite
 supports 34 cases: 24 standard least-squares lasso cases, 8 group-lasso CD cases on a
 `BlockIterate`, and 2 unchanged historical cases. The extended suite includes quick and
@@ -146,8 +146,8 @@ is done without changing `benchmark/Project.toml`, and steps 5 and 6 remain.
 1. **Sequencing with Stage 2B.** Done: the Stage 2B tests read the frozen harness from its pinned
    commits instead of the working tree (see "Frozen identities" above), so editing the four harness
    files on master changes the working-tree harness hash but not the approved Stage 2B identities.
-2. **Environment.** Done: `setup.jl ... pinned` takes the exact source pin and ProximalBase compat
-   of the checkout's root `Project.toml`; `benchmark/Project.toml` is unchanged (ProximalBase 0.5),
+2. **Environment.** Done: `setup.jl ... pinned` takes the checkout's exact ProximalBase release or
+   source pin and its compat; `benchmark/Project.toml` is unchanged (ProximalBase 0.5),
    because Stage 2A verification reads it. Moving the template to a registered ProximalBase 0.6
    release is #225.
 3. **Capability-gated catalog.** Done, with declared capabilities instead of `isdefined`

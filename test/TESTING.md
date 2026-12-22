@@ -2,7 +2,7 @@
 
 Quick: Aqua, naming, unchanged required Linux CI/gate contracts, fail-closed
 inventory/selection, unchanged C0 independent numerical characterization and
-new public refusal contracts and exact-source paired-control policy tests. Standard adds ported scalar cache/scale/helper
+new public refusal contracts, registry provenance and exact-source paired-control policy tests. Standard adds ported scalar cache/scale/helper
 regressions, the vector `SparseIterate` coordinate-descent contracts
 (`sparse_cd`), the coordinate-descent loss-scale numerics (`cd_numerics`) and the accelerated proximal gradient contracts (`accelerated_pgd`:
 analytic, duality-gap, KKT and finite-support references from the raw data;
@@ -79,8 +79,7 @@ measurements and that deferred failure are preserved in
 **Nightly compatibility runs.** `.github/workflows/Nightly.yml` runs the full suite
 (`scripts/test.jl --tier=full`), scheduled daily, as four legs that run concurrently, each its own
 job: Linux with Julia 1.10, which resolves from `Manifest-v1.10.toml`, and Julia `1` on Linux, on
-macOS ARM (`aarch64`) and on Windows, which resolve from `Project.toml` with ProximalBase taken from
-`[sources]`. The matrix lists one `include` entry per leg, with 4 test workers (3 on macOS). It is
+macOS ARM (`aarch64`) and on Windows, which resolve from `Project.toml` and the General registry. The matrix lists one `include` entry per leg, with 4 test workers (3 on macOS). It is
 not a required check and does not change the required Linux Julia 1 jobs of `CI.yml`. It has no skip
 or reuse logic: a test job does not read the runs of `CI.yml`, of earlier nights or of another leg,
 so a success on one leg cannot suppress the run of another, and each leg has its own record and issue
@@ -98,25 +97,24 @@ failure lines; runner loss can leave no record. Rerun with
 `gh workflow run Nightly.yml --ref master`, or locally with
 `julia +<version> scripts/test.jl --tier=full` with the leg's Julia version (`1.10` or `1`). GitHub
 can delay scheduled runs, and in a public
-repository disables them after 60 days without repository activity. Julia 1.11 and later take
-ProximalBase from `[sources]` in `Project.toml` and Julia 1.10 ignores it, so the quick test in
-`test/aqua.jl` (`pin_problems`) compares the two: `[sources].ProximalBase` must have exactly `url`
-and a 40-character lowercase `rev`, and `Manifest-v1.10.toml` must have one ProximalBase entry whose
-`repo-url` and `repo-rev` equal the `[sources]` `url` and `rev` and whose `uuid` equals the
-ProximalBase UUID in `[deps]`, with a `git-tree-sha1` and no `path` or `repo-subdir`. When
-`[sources]` or its ProximalBase entry is removed, or a key other than `url` and `rev` is added
-inside that entry, that test fails until `pin_problems` and its cases are changed to the new policy
-(`PIN_POLICY` only labels it).
+repository disables them after 60 days without repository activity. Julia 1.10 takes
+ProximalBase from `Manifest-v1.10.toml`, and later versions resolve it from the General registry under
+`[compat]`, so the two can use different 0.6 patch releases. The quick test in `test/aqua.jl`
+(`provenance_problems`) requires a registered 0.6 release: no `[sources]` entry for ProximalBase in
+`Project.toml` or `docs/Project.toml`, compat `"0.6"` in both, and one ProximalBase entry in the manifest,
+with its UUID, the reviewed release and its registry tree (`PB_VERSION`, `PB_TREE`) and no Git or path key. A canary run on a
+ProximalBase commit declares the commit and tree (CONTRIBUTING.md, "Advisory ProximalBase canary"), and
+the test then requires exactly that source.
 
 **Nightly CI and one-off cluster verification.** The `Nightly.yml` legs run the full suite on
 `master`, on schedule or when dispatched by hand, and as an advisory result on a PR that edits
 `Nightly.yml`, `Manifest-v1.10.toml` or `Project.toml`. Each run builds its environments the
-same way: Julia 1.10 resolves from `Manifest-v1.10.toml`, Julia `1` from `Project.toml` with
-ProximalBase from `[sources]`. They are not required checks; a failure found on a scheduled run is
+same way: Julia 1.10 resolves from `Manifest-v1.10.toml`, Julia `1` from `Project.toml` and the
+General registry. They are not required checks; a failure found on a scheduled run is
 already merged, and the report job attempts the per-leg issue above. A one-off verification run during a
 PR, for example on a cluster (Slurm) or locally on another Julia version, tests the SHA it was run
 on, in an environment that the person running it prepares. Its record is a comment on the PR, and it
-says nothing about later commits. Julia 1.10 ignores `[sources]`, and such runs on 1.10 that did not use
+says nothing about later commits. Such runs on 1.10 that did not use
 `Manifest-v1.10.toml` have used a hand-prepared environment: one assertion in `benchmark_formal`
 (the `benchmark/validate.py` acceptance check in the testset "formal records") failed in one on Julia
 1.10.12 and passes in the nightly's 1.10 leg; the cause there was not diagnosed
@@ -179,10 +177,11 @@ The existing Benchmark analysis controls job has no tier or test-reuse condition
 independent of the main tier and nightly test reuse. It runs as three separate matrix
 legs (`comparator`, `campaign` and `controls`) that GitHub can run concurrently. The `controls`
 leg also executes small exact-source A/B diagnostics using fresh isolated processes, after its
-earlier steps succeed, and the job retains the Python benchmark controls. The normal package suite uses the exact current PB pin. Run
+earlier steps succeed, and the job retains the Python benchmark controls. The normal package suite uses the registered PB release. Run
 `julia --startup-file=no --project=@stdlib scripts/paired_master_diagnostics.jl`
 for the paired control; it needs Git/network access and ordinary Julia package
-resolution. Side A is the frozen extraction and side B the current tree, each in its own process
+resolution. Side A is the frozen extraction and side B the current tree with the source of its registered
+ProximalBase release (fetched by tag, accepted only with the registry tree), each in its own process
 with its own source-identity checks and pins.
 
 The paired control compares the 288 records of the two sides by kind. The inventory and the
