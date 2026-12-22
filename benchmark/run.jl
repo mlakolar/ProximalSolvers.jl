@@ -76,13 +76,32 @@ function proximalbase_identity()
   (; root, source, url, rev, tree, manifest = something(manifest, ""), slug_matches)
 end
 
-# The ProximalBase source that a checkout pins in its root Project.toml `[sources]` (URL and
-# revision), with the tree its committed manifests record for that revision, or nothing for a
-# checkout without a pin (the historical full-package checkouts, run with a registered or path
-# ProximalBase).
+# The registered ProximalBase release that a checkout records in Manifest-v1.10.toml, as (version,
+# tree), or nothing without that file or when its entry is not a registry one.
+function checkout_base_release(root)
+  path = joinpath(root, "Manifest-v1.10.toml")
+  isfile(path) || return nothing
+  parsed = TOML.parsefile(path)
+  entries = get(get(parsed, "deps", parsed), "ProximalBase", nothing)
+  entries isa AbstractVector && length(entries) == 1 || return nothing
+  entry = only(entries)
+  any(key -> haskey(entry, key), ("path", "repo-url", "repo-rev")) && return nothing
+  haskey(entry, "version") && haskey(entry, "git-tree-sha1") || return nothing
+  String(entry["version"]), String(entry["git-tree-sha1"])
+end
+
+# The ProximalBase that a checkout pins, or nothing for a checkout without a pin (the historical
+# full-package checkouts, run with a registered or path ProximalBase). `source` tells the kinds apart:
+# "git" for a URL and revision in the root Project.toml `[sources]`, with the trees its committed
+# manifests record for that revision; "registry" for the release in Manifest-v1.10.toml.
 function checkout_base_pin(root)
   project = TOML.parsefile(joinpath(root, "Project.toml"))
   source = get(get(project, "sources", Dict()), "ProximalBase", nothing)
+  if source === nothing
+    release = checkout_base_release(root)
+    release === nothing && return nothing
+    return (; source = "registry", url = "", rev = "", version = release[1], trees = [release[2]])
+  end
   source isa AbstractDict && haskey(source, "rev") || return nothing
   trees = String[]
   for name in readdir(root)
@@ -93,23 +112,35 @@ function checkout_base_pin(root)
     entry = only(entries)
     get(entry, "repo-rev", "") == source["rev"] && push!(trees, get(entry, "git-tree-sha1", ""))
   end
-  (; url = String(get(source, "url", "")), rev = String(source["rev"]), trees = unique(trees))
+  (; source = "git", url = String(get(source, "url", "")), rev = String(source["rev"]), version = "",
+     trees = unique(trees))
 end
 
 # Refuse a ProximalBase that a formal record could not identify: a git source at a moving
 # revision (a branch name or a short hash) and a git or registry source loaded from another
 # directory than its manifest tree. When the loaded checkout pins ProximalBase (`pin`), the
 # loaded one must be a git entry at exactly that URL and full commit, with the tree that the
-# checkout's committed manifests record, whatever the environment variables say; with
-# PS_EXPECTED_PROXIMALBASE_REV, it must also be a git entry at exactly that commit.
-function check_proximalbase(identity, expected, pin = nothing)
+# checkout's committed manifests record, whatever the environment variables say; when the checkout
+# records a registered release, it must be a registry entry with that release's tree. A campaign on
+# another release names its tree in PS_EXPECTED_PROXIMALBASE_TREE (`expected_tree`), which replaces
+# the recorded one; it is refused for a git pin. With PS_EXPECTED_PROXIMALBASE_REV, the loaded one
+# must also be a git entry at exactly that commit.
+function check_proximalbase(identity, expected, pin = nothing, expected_tree = "")
   b = identity
   sha(x) = occursin(r"^[0-9a-f]{40}$", x)
   b.source == "git" && !sha(b.rev) &&
     error("ProximalBase tracks the moving revision \"$(b.rev)\"; pin a full commit")
   b.source in ("git", "registry") && !b.slug_matches &&
     error("loaded ProximalBase from $(b.root), not from its manifest tree $(b.tree)")
-  if pin !== nothing
+  isempty(expected_tree) || sha(expected_tree) || error("PS_EXPECTED_PROXIMALBASE_TREE must be a full tree hash")
+  isempty(expected_tree) || (pin !== nothing && pin.source == "registry") ||
+    error("PS_EXPECTED_PROXIMALBASE_TREE needs a checkout that records a registered ProximalBase release")
+  if pin !== nothing && pin.source == "registry"
+    tree = isempty(expected_tree) ? only(pin.trees) : expected_tree
+    sha(tree) || error("the checkout records the ProximalBase tree \"$tree\", not a full hash")
+    b.source == "registry" && b.tree == tree ||
+      error("loaded ProximalBase is $(b.source) $(b.url)#$(b.rev) with tree $(b.tree); expected the registered release with tree $tree")
+  elseif pin !== nothing
     sha(pin.rev) || error("the checkout pins ProximalBase to \"$(pin.rev)\", not a full commit")
     b.source == "git" && b.url == pin.url && b.rev == pin.rev ||
       error("loaded ProximalBase is $(b.source) $(b.url)#$(b.rev); the checkout pins $(pin.url)#$(pin.rev)")
@@ -129,7 +160,7 @@ end
 function check_loaded_proximalbase(root, expected = "")
   base = proximalbase_identity()
   pin = checkout_base_pin(root)
-  check_proximalbase(base, expected, pin)
+  check_proximalbase(base, expected, pin, strip(get(ENV, "PS_EXPECTED_PROXIMALBASE_TREE", "")))
   base, pin
 end
 
@@ -225,7 +256,10 @@ function start_metadata(settings, extra_harness_files=())
     # Source identities checked at startup (#110); validate.py reads only the keys above.
     "expected_package_revision" => s.expected_revision,
     "expected_proximalbase_rev" => s.expected_base,
+    "expected_proximalbase_tree" => strip(get(ENV, "PS_EXPECTED_PROXIMALBASE_TREE", "")),
     "required_proximalbase_rev" => s.pin === nothing ? "" : s.pin.rev,
+    "required_proximalbase_version" => s.pin === nothing ? "" : s.pin.version,
+    "required_proximalbase_trees" => s.pin === nothing ? "" : join(s.pin.trees, ','),
     "proximalbase_source" => s.base.source, "proximalbase_url" => s.base.url,
     "proximalbase_rev" => s.base.rev, "proximalbase_tree_sha1" => s.base.tree,
     "proximalbase_path" => s.base.root, "active_manifest" => s.base.manifest,

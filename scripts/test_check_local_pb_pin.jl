@@ -13,6 +13,15 @@ const PROJECT = """
     [sources]
     ProximalBase = {rev = "$PIN", url = "$URL"}
     """
+# The committed project: a registered release, no source override.
+const REGISTERED = """
+    [deps]
+    ProximalBase = "$UUID"
+
+    [compat]
+    ProximalBase = "0.6"
+    """
+const TREE = "f780890ef6213e143f0f8a3c180cce808f8bc9b1"
 const HEADER = "manifest_format = \"2.0\"\n\n"
 const HEADER_V21 = "manifest_format = \"2.1\"\n\n"
 const PB = "[[deps.ProximalBase]]\nuuid = \"$UUID\"\n"
@@ -23,14 +32,20 @@ git_source(rev) = PB * """
     git-tree-sha1 = "1b6dab757300df2569e65bb09ec39e16b37ddc4f"
     """
 
+release(version; tree=TREE) = PB * """
+    version = "$version"
+    git-tree-sha1 = "$tree"
+    """
+
 function fixture(args...; project=PROJECT, ordinary=nothing, versioned=nothing,
-                 track_versioned=false, alternate_index=false)
+                 track_versioned=false, alternate_index=false, extra=Dict{String,String}())
     return mktempdir() do tmp
         dir = mkdir(joinpath(tmp, "checkout"))
         files = Dict("Project.toml" => project,
                      ".gitignore" => "/Manifest*.toml\n!/$VERSIONED\n")
         ordinary === nothing || (files["Manifest.toml"] = ordinary)
         versioned === nothing || (files[VERSIONED] = versioned)
+        merge!(files, extra)
         for (name, content) in files
             write(joinpath(dir, name), content)
         end
@@ -64,7 +79,50 @@ function expect(status, code, args...; kwargs...)
     return output
 end
 
-@testset "Local ProximalBase preflight" begin
+@testset "Local ProximalBase preflight: registered release" begin
+    check(status, code, manifest; project=REGISTERED, kwargs...) =
+        expect(status, code, "--strict"; project, ordinary=HEADER * manifest, kwargs...)
+    expect("MISSING", 0, "--strict"; project=REGISTERED)
+    output = check("MATCH", 0, release("0.6.0"))
+    @test occursin("compat \"0.6\"", output) && occursin("0.6.0, tree $TREE", output)
+    expect("MATCH", 0, "--strict"; project=REGISTERED, ordinary=HEADER_V21 * release("0.6.0"))
+    check("MATCH", 0, release("0.6.3"; tree="1"^40))   # a later patch release
+    check("MATCH", 0, release("0.6.3"); project=replace(REGISTERED, "0.6" => "0.6.2"))
+    check("STALE", 1, release("0.6.1"); project=replace(REGISTERED, "0.6" => "0.6.2"))
+    for version in ("0.5.4", "0.6.0-DEV", "0.6.0+1", "0.7.0-DEV", "0.7.0", "1.6.0")
+        check("STALE", 1, release(version))
+    end
+
+    # A manifest left from the time of the Git pin, and a local path.
+    stale = check("STALE", 1, git_source(PIN) * "version = \"0.6.0\"\n")
+    @test occursin("from Git", stale) && occursin("Pkg.instantiate()", stale)
+    path = HEADER * PB * "path = \"../ProximalBase.jl\"\n"
+    expect("PATH / DEV WORKSPACE", 1, "--strict"; project=REGISTERED, ordinary=path)
+    expect("PATH / DEV WORKSPACE", 0, "--strict", "--allow-path"; project=REGISTERED, ordinary=path)
+
+    check("UNVERIFIABLE", 1, PB * "version = \"0.6.0\"\n")
+    check("UNVERIFIABLE", 1, PB * "git-tree-sha1 = \"$TREE\"\n")
+    check("UNVERIFIABLE", 1, release("0.6.0"; tree=TREE[1:12]))
+    check("UNVERIFIABLE", 1, release("0.6.0") * release("0.6.0"))
+    check("UNVERIFIABLE", 1, release("0.6.0") * "entryfile = \"x\"\n")
+    check("UNVERIFIABLE", 1, release("0.6.0"); project=replace(REGISTERED, "0.6" => "0.6, 0.7"))
+    check("UNVERIFIABLE", 1, release("0.6.0"); project=replace(REGISTERED, "[compat]" => "[other]"))
+
+    # The committed baseline names the tree of its version.
+    if VERSIONED != "Manifest-v1.10.toml"
+        baseline = Dict("Manifest-v1.10.toml" => HEADER * release("0.6.0"))
+        check("MATCH", 0, release("0.6.0"); extra=baseline)
+        check("MATCH", 0, release("0.6.1"; tree="1"^40); extra=baseline)
+        check("UNVERIFIABLE", 1, release("0.6.0"; tree="1"^40); extra=baseline)
+    end
+    state = VERSIONED == "Manifest-v1.10.toml" ? "MISSING" : "MATCH"
+    expect(state, 0, "--strict"; project=REGISTERED, versioned=HEADER * release("0.6.0"), track_versioned=true)
+    tracked = expect("STALE", 1, "--strict"; project=REGISTERED, versioned=HEADER * git_source(PIN), track_versioned=true)
+    @test occursin("$VERSIONED [tracked]", tracked) && !occursin("Back up the manifest", tracked)
+end
+
+# A Git or path source in Project.toml, as in a canary checkout or a development workspace.
+@testset "Local ProximalBase preflight: declared source" begin
     matching = HEADER * git_source(PIN)
     stale = HEADER * git_source(OLD)
     path = HEADER * PB * "path = \"../ProximalBase.jl\"\n"

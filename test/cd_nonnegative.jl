@@ -581,7 +581,15 @@ end
     refused(ArgumentError, "LogisticLoss is supported only by ProximalGradientDescent", Float64.(x0), fl, g)
     refused(ArgumentError, "LogisticLoss is supported only by ProximalGradientDescent", Float64.(x0), (1 / 3) * fl, g)
     refused(ArgumentError, "", copy(x0), SqrtLeastSquaresLoss(y, X), g)
-    refused(ArgumentError, "CDSolver supports NormL1", copy(x0), f, Scaled(g, 2))
+    # a scaled penalty; a multiple of the indicator is the indicator itself, so it is the same problem
+    if g === g1
+      refused(ArgumentError, "CDSolver supports NormL1", copy(x0), f, Scaled(g, 2))
+    else
+      @test Scaled(g, 2) === g
+      a, b = copy(x0), copy(x0)
+      ra, rb = (solve!(x, f, h, CDSolver(order = :cyclic)) for (x, h) in ((a, g), (b, Scaled(g, 2))))
+      @test a == b && ra.minimum == rb.minimum && ra.passes == rb.passes
+    end
     # types: Float32 data with Float64 coefficients and the converse
     refused(ArgumentError, "X must be Matrix{Float64}", Float64.(x0), LeastSquaresLoss(Float32.(y), Float32.(X)), g)
     refused(ArgumentError, "X must be Matrix{Float32}", Float32.(x0), LeastSquaresLoss(Float64.(y), Float64.(X)), g)

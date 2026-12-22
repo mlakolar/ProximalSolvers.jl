@@ -186,7 +186,7 @@ problem data and returned coefficients, independently of either flag.
 
 ## [What about SparseIterate?](@id learn-02-sparse-storage)
 
-A [`SparseIterate`](https://mlakolar.github.io/ProximalBase.jl/dev/)
+A [`SparseIterate`](https://mlakolar.github.io/ProximalBase.jl/stable/)
 stores active coefficient coordinates and their values, rather than
 using an ordinary dense coefficient vector. It can be useful when
 the fitted coefficients have many zeros, but the **design `X` is still dense**

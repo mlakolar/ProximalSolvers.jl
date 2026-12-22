@@ -67,7 +67,7 @@ accounts for feasible directions at a zero coefficient.
 
 **Applies to.** All supported solvers and precisions.
 
-**Code.** `src/solvers/image_models.jl`; `src/cd/leastsquares.jl`; `src/solve.jl`; ProximalBase least-squares oracles at the dependency pin.
+**Code.** `src/solvers/image_models.jl`; `src/cd/leastsquares.jl`; `src/solve.jl`; ProximalBase 0.6 least-squares oracles.
 
 **Tests.** The statement on flushed subnormals has no decision test (the decisions are unspecified): in `test/stopping_coordinatewise.jl` a helper enables flushing, calls the check on three fixtures, which must finish without throwing, and restores the previous setting, which the test asserts. `test/core_contracts.jl`, `test/core_regressions.jl`, `test/cd_numerics.jl`, `test/initial_curvature.jl`, `test/logistic_proxnewton.jl` (the `ProxNewton` row roots at extreme logits, against analytic references, and the returned point of the public saturated-start fit, against a `BigFloat` oracle), `test/logistic_admm.jl` (the scalar root of `LogisticADMM` against a 256-bit `BigFloat` bisection, with a subnormal residual and extreme arguments) and the solver-specific numerical tests.
 
@@ -334,7 +334,7 @@ independent finite cap, one that is a bound by itself, leaves that cap and the c
 independently an upper bound for that error contribution. For example, with a zero start and response, `X = 1e-100`, `α = 1e308`
 and `r = 1e-55`, `2α = Inf`, the scaling-error arm is clipped to `η` and the exact gradient is zero.
 
-The projection's own term assumes that ProximalBase's ℓ1 projection at the pinned revision `bc9e888d`
+The projection's own term assumes that ProximalBase's ℓ1 projection in version 0.6.0
 (`src/functions/indballl1.jl`), which soft-thresholds at a level formed from sums, power-of-two
 scalings and divisions, has an absolute underflow error of at most `p η_T` per output entry beyond the
 relative rounding of the `eps(T)` term; this rests on reading the dependency's source. B1's relative
@@ -379,7 +379,7 @@ precisions.
 [B1 at d58b9099](https://github.com/mlakolar/ProximalSolvers.jl/blob/d58b9099c5837230212496766a721972b98d83f3/research/issue-515/b1.jl)
 and the [#514 B0 helpers](https://github.com/mlakolar/ProximalSolvers.jl/tree/d58b9099c5837230212496766a721972b98d83f3/research/issue-514);
 [the maintainer's decision 2 on the underflow escalation](https://github.com/mlakolar/ProximalSolvers.jl/pull/529#issuecomment-7081753480);
-[ProximalBase at bc9e888d, `src/functions/indballl1.jl`](https://github.com/mlakolar/ProximalBase.jl/blob/bc9e888d09e5fc3c3feb35905dd7a14e70657fa5/src/functions/indballl1.jl);
+[ProximalBase 0.6.0, `src/functions/indballl1.jl`](https://github.com/mlakolar/ProximalBase.jl/blob/d7db217cd8587f179ff5e710792f78fd7ea1da82/src/functions/indballl1.jl), whose code is that of `bc9e888d`, the revision first read ([#550](https://github.com/mlakolar/ProximalSolvers.jl/issues/550));
 [the maintainer's review of the shrink round](https://github.com/mlakolar/ProximalSolvers.jl/pull/529#issuecomment-7116783858);
 [the maintainer's decision on the round 4 blockers](https://github.com/mlakolar/ProximalSolvers.jl/pull/529#issuecomment-7119424286),
 which made a nonfinite intermediate fail the check;

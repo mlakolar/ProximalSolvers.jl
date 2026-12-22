@@ -9,150 +9,165 @@ using Aqua
   Aqua.test_all(ProximalSolvers)
 end
 
-# The ProximalBase pin has two homes. Julia 1.11 and later read `[sources]` in Project.toml;
-# Julia 1.10 (the supported series, >= 1.10.8) ignores `[sources]` and uses the tracked
-# Manifest-v1.10.toml, so Julia 1 dependency resolution does not use that manifest. This test
-# runs in the required checks on Julia 1 and compares the manifest's pin with `[sources]`,
-# independent of the advisory Julia 1.10 run.
+# ProximalBase comes from the General registry. Julia 1.10 resolves it from the tracked
+# Manifest-v1.10.toml and later versions from Project.toml's [compat], so a Git or path override in
+# Project.toml, docs/Project.toml or the manifest would replace the release without notice. This test
+# runs in the required checks on Julia 1.
 #
-# PIN_POLICY labels the rule that pin_problems implements: while `[sources]` has a ProximalBase
-# entry with a git `url` and `rev` (and no other key), the manifest has one ProximalBase entry with
-# the same `repo-url` and `repo-rev`, a `git-tree-sha1`, the UUID of ProximalBase in `[deps]`, and
-# no `path` or `repo-subdir`. The constant is not read by the check. Changing the policy means
-# changing pin_problems and the cases below, and then the label; a pin that is merely absent, or a
-# source selector the function does not model, is reported as a problem.
-const PIN_POLICY = :sources_match_manifest_v1_10
+# The manifest records one release (version and registry tree), which is also the release of the
+# benchmark mode `pinned` (benchmark/setup.jl). Julia 1.11 and later may resolve another 0.6.x patch.
+#
+# A canary run against a ProximalBase commit (CONTRIBUTING.md) re-adds a source in a disposable
+# checkout and sets PS_CANARY_PROXIMALBASE_REV and PS_CANARY_PROXIMALBASE_TREE. The check then
+# requires exactly that commit and tree in both files. Without the variables every override fails, and
+# with them a checkout on the registered release fails.
+const PB_UUID = "0a755509-c5b1-5d6f-9b24-59bcda3c37a3"
+const PB_URL = "https://github.com/mlakolar/ProximalBase.jl"
+const PB_COMPAT = "0.6"
 
 # \A and \z: `$` would accept a final newline
 const FULL_SHA = r"\A[0-9a-f]{40}\z"
+full_sha(x) = x isa AbstractString && occursin(FULL_SHA, x)
 
-const POLICY_UPDATE = "The pin-validation policy must be updated explicitly (PIN_POLICY and pin_problems in test/aqua.jl)."
+table(x, key) = x isa AbstractDict ? get(x, key, nothing) : nothing
+
+# A release in the range of the compat entry "0.6": no prerelease or build part.
+function supported_release(x)
+  v = x isa AbstractString ? tryparse(VersionNumber, x) : nothing
+  v !== nothing && isempty(v.prerelease) && isempty(v.build) && v"0.6.0" <= v < v"0.7.0"
+end
+
+canary_settings() = haskey(ENV, "PS_CANARY_PROXIMALBASE_REV") || haskey(ENV, "PS_CANARY_PROXIMALBASE_TREE") ?
+  (; rev = get(ENV, "PS_CANARY_PROXIMALBASE_REV", ""), tree = get(ENV, "PS_CANARY_PROXIMALBASE_TREE", "")) : nothing
 
 """
-    pin_problems(project, manifest) -> Vector{String}
+    provenance_problems(project, docs, manifest; canary = nothing) -> Vector{String}
 
-Problems found when `project` (parsed Project.toml) and `manifest` (parsed
-Manifest-v1.10.toml) are compared under `PIN_POLICY`; empty when:
-- `[sources].ProximalBase` has exactly the keys `url` and `rev`, and `rev` is a 40-character
-  lowercase hexadecimal string;
-- the manifest has exactly one `deps.ProximalBase` entry, with string `git-tree-sha1`,
-  `repo-rev` and `repo-url`, and with neither `path` nor `repo-subdir`;
-- `repo-rev` and `repo-url` equal `rev` and `url` as written, and the entry's `uuid` equals the
-  ProximalBase UUID in `[deps]`.
-Other keys of the manifest entry (`deps`, `weakdeps`, `version`, ...) are not examined.
+Problems with where ProximalBase comes from in the parsed `Project.toml`, `docs/Project.toml` and
+`Manifest-v1.10.toml`. In every mode the manifest has exactly one `deps.ProximalBase` entry, with
+ProximalBase's UUID, a full `git-tree-sha1` and no `path`, `repo-subdir` or `entryfile`, and
+`Project.toml` lists the same UUID in `[deps]`.
+
+Without `canary`, neither project has a `[sources]` entry for ProximalBase, both have the compat
+"0.6", and the manifest entry is a 0.6 release without `repo-url` and `repo-rev`. With
+`canary = (; rev, tree)`, `Project.toml` and the manifest name exactly that commit of the
+ProximalBase repository and that tree; compat, version and the documentation project are not examined.
 """
-function pin_problems(project::AbstractDict, manifest::AbstractDict)
+function provenance_problems(project::AbstractDict, docs::AbstractDict, manifest::AbstractDict; canary = nothing)
   problems = String[]
-  sources = get(project, "sources", nothing)
-  entry = sources isa AbstractDict ? get(sources, "ProximalBase", nothing) : nothing
-  if !(entry isa AbstractDict)
-    push!(problems, "Project.toml has no [sources] entry for ProximalBase. " * POLICY_UPDATE)
-    return problems
-  end
-  for key in sort!(collect(String, keys(entry)))
-    key in ("url", "rev") || push!(problems, "[sources] ProximalBase has the key `$key`, which the policy does not cover. " * POLICY_UPDATE)
-  end
-  url = get(entry, "url", nothing)
-  rev = get(entry, "rev", nothing)
-  url isa AbstractString || push!(problems, "[sources] ProximalBase has no string `url`.")
-  if !(rev isa AbstractString)
-    push!(problems, "[sources] ProximalBase has no string `rev`.")
-  elseif !occursin(FULL_SHA, rev)
-    push!(problems, "[sources] ProximalBase rev `$(escape_string(rev))` is not a full 40-character lowercase hex SHA.")
-  end
-
-  deps = get(manifest, "deps", nothing)
-  entries = deps isa AbstractDict ? get(deps, "ProximalBase", nothing) : nothing
-  if !(entries isa AbstractVector) || length(entries) != 1 || !(only(entries) isa AbstractDict)
-    push!(problems, "Manifest-v1.10.toml must have exactly one deps.ProximalBase entry.")
-    return problems
-  end
-  pinned = only(entries)
-  for key in ("path", "repo-subdir")
-    haskey(pinned, key) && push!(problems, "Manifest-v1.10.toml deps.ProximalBase has the key `$key`, which the policy does not cover. " * POLICY_UPDATE)
-  end
-  get(pinned, "git-tree-sha1", nothing) isa AbstractString ||
-    push!(problems, "Manifest-v1.10.toml deps.ProximalBase has no string `git-tree-sha1`.")
-  repo_rev = get(pinned, "repo-rev", nothing)
-  repo_url = get(pinned, "repo-url", nothing)
-  if !(repo_rev isa AbstractString) || !(repo_url isa AbstractString)
-    push!(problems, "Manifest-v1.10.toml deps.ProximalBase has no repo-rev and repo-url " *
-                    "(a registered version, not the pinned source).")
+  problem(text) = push!(problems, text)
+  table(table(project, "deps"), "ProximalBase") == PB_UUID ||
+    problem("Project.toml [deps] does not list ProximalBase with uuid $PB_UUID.")
+  source = table(table(project, "sources"), "ProximalBase")
+  if canary === nothing
+    source === nothing || problem("Project.toml has a [sources] override for ProximalBase.")
+    table(table(docs, "sources"), "ProximalBase") === nothing ||
+      problem("docs/Project.toml has a [sources] override for ProximalBase.")
+    for (name, parsed) in (("Project.toml", project), ("docs/Project.toml", docs))
+      table(table(parsed, "compat"), "ProximalBase") == PB_COMPAT ||
+        problem("$name [compat] ProximalBase is not \"$PB_COMPAT\".")
+    end
   else
-    repo_rev == rev || push!(problems, "Manifest repo-rev `$repo_rev` differs from [sources] rev `$rev`.")
-    repo_url == url || push!(problems, "Manifest repo-url `$repo_url` differs from [sources] url `$url`.")
+    full_sha(canary.rev) && full_sha(canary.tree) ||
+      problem("The canary needs a full commit and a full tree.")
+    source == Dict("url" => PB_URL, "rev" => canary.rev) ||
+      problem("Project.toml [sources] ProximalBase is not the canary commit.")
   end
 
-  project_deps = get(project, "deps", nothing)
-  project_uuid = project_deps isa AbstractDict ? get(project_deps, "ProximalBase", nothing) : nothing
-  manifest_uuid = get(pinned, "uuid", nothing)
-  if manifest_uuid != project_uuid
-    push!(problems, "Manifest uuid `$manifest_uuid` differs from the [deps] uuid `$project_uuid` " *
-                    "of ProximalBase in Project.toml.")
+  entries = table(table(manifest, "deps"), "ProximalBase")
+  if !(entries isa AbstractVector) || length(entries) != 1 || !(only(entries) isa AbstractDict)
+    problem("Manifest-v1.10.toml must have exactly one deps.ProximalBase entry.")
+    return problems
+  end
+  entry = only(entries)
+  get(entry, "uuid", nothing) == PB_UUID || problem("The manifest entry has another uuid.")
+  full_sha(get(entry, "git-tree-sha1", nothing)) || problem("The manifest entry has no full git-tree-sha1.")
+  for key in ("path", "repo-subdir", "entryfile")
+    haskey(entry, key) && problem("The manifest entry has the key `$key`.")
+  end
+  if canary === nothing
+    for key in ("repo-url", "repo-rev")
+      haskey(entry, key) && problem("The manifest entry has the key `$key`: a Git source, not a registered release.")
+    end
+    supported_release(get(entry, "version", nothing)) ||
+      problem("The manifest version $(repr(get(entry, "version", nothing))) is not a $PB_COMPAT release.")
+  else
+    get(entry, "repo-url", nothing) == PB_URL && get(entry, "repo-rev", nothing) == canary.rev &&
+      get(entry, "git-tree-sha1", nothing) == canary.tree ||
+      problem("The manifest entry is not the canary commit and tree.")
   end
   return problems
 end
 
-@testset "ProximalBase pin: Julia 1.10 manifest agrees with [sources]" begin
+@testset "ProximalBase comes from the registry" begin
   # dirname(@__DIR__): the test files run in place under Pkg.test, as test/ci_gate.jl assumes
   root = dirname(@__DIR__)
-  project = TOML.parsefile(joinpath(root, "Project.toml"))
-  manifest = TOML.parsefile(joinpath(root, "Manifest-v1.10.toml"))
+  files = map(name -> TOML.parsefile(joinpath(root, name)), ("Project.toml", "docs/Project.toml", "Manifest-v1.10.toml"))
 
   # compared with an empty list, not `isempty`, so that a failure shows the problems
-  @test pin_problems(project, manifest) == String[]
+  @test provenance_problems(files...; canary = canary_settings()) == String[]
 
-  # each case below changes one field of copies of the real files
-  function problems_after(change!)
-    p, m = deepcopy(project), deepcopy(manifest)
-    change!(p, m)
-    return pin_problems(p, m)
-  end
+  # Controls on a fixture of each mode: one change, and the problem it must raise.
+  tree, rev = "f780890ef6213e143f0f8a3c180cce808f8bc9b1", "bc9e888d09e5fc3c3feb35905dd7a14e70657fa5"
+  released() = (Dict{String, Any}("deps" => Dict("ProximalBase" => PB_UUID), "compat" => Dict("ProximalBase" => "0.6")),
+                Dict{String, Any}("sources" => Dict{String, Any}("ProximalSolvers" => Dict("path" => "..")),
+                                  "compat" => Dict("ProximalBase" => "0.6")),
+                Dict{String, Any}("deps" => Dict{String, Any}("ProximalBase" =>
+                  [Dict{String, Any}("uuid" => PB_UUID, "version" => "0.6.0", "git-tree-sha1" => tree)])))
   pinned(m) = only(m["deps"]["ProximalBase"])
-  flipped(rev) = string(rev[1] == '0' ? '1' : '0', rev[2:end])
+  git(rev) = Dict{String, Any}("url" => PB_URL, "rev" => rev)
+  function problems_after(change!; fixture = released, kwargs...)
+    p, d, m = fixture()
+    change!(p, d, m)
+    return provenance_problems(p, d, m; kwargs...)
+  end
+  raises(text, change!; kwargs...) = any(occursin(text, s) for s in problems_after(change!; kwargs...))
+  @test problems_after((p, d, m) -> nothing) == String[]
+  @test problems_after((p, d, m) -> pinned(m)["version"] = "0.6.7") == String[]   # another patch release
 
-  problems = problems_after((p, m) -> delete!(p, "sources"))
-  @test length(problems) == 1 && occursin("PIN_POLICY", only(problems))
-  problems = problems_after((p, m) -> delete!(p["sources"], "ProximalBase"))
-  @test length(problems) == 1 && occursin("PIN_POLICY", only(problems))
+  for source in (git(rev), Dict("path" => "../ProximalBase.jl"), Dict("url" => PB_URL, "rev" => "master"))
+    @test raises("Project.toml has a [sources]", (p, d, m) -> p["sources"] = Dict("ProximalBase" => source))
+    @test raises("docs/Project.toml has a [sources]", (p, d, m) -> d["sources"]["ProximalBase"] = source)
+  end
+  for compat in ("0.5", "0.6, 0.7", "0.7")
+    @test raises("Project.toml [compat]", (p, d, m) -> p["compat"]["ProximalBase"] = compat)
+    @test raises("docs/Project.toml [compat]", (p, d, m) -> d["compat"]["ProximalBase"] = compat)
+  end
+  @test raises("docs/Project.toml [compat]", (p, d, m) -> delete!(d, "compat"))
+  @test raises("[deps]", (p, d, m) -> delete!(p, "deps"))
 
-  problems = problems_after((p, m) -> p["sources"]["ProximalBase"]["rev"] = "master")
-  @test any(occursin("40-character", s) for s in problems)
-  problems = problems_after((p, m) -> p["sources"]["ProximalBase"]["rev"] = uppercase(p["sources"]["ProximalBase"]["rev"]))
-  @test any(occursin("40-character", s) for s in problems)
-  problems = problems_after((p, m) -> delete!(p["sources"]["ProximalBase"], "url"))
-  @test any(occursin("`url`", s) for s in problems)
+  @test raises("exactly one", (p, d, m) -> delete!(m["deps"], "ProximalBase"))
+  @test raises("exactly one", (p, d, m) -> push!(m["deps"]["ProximalBase"], copy(pinned(m))))
+  @test raises("another uuid", (p, d, m) -> pinned(m)["uuid"] = "00000000-0000-0000-0000-000000000000")
+  for key in ("path", "repo-subdir", "entryfile", "repo-url", "repo-rev")
+    @test raises("`$key`", (p, d, m) -> pinned(m)[key] = "x")
+  end
+  for bad in ("0.6.0-DEV", "0.6.0+1", "0.5.4", "0.7.0", "0.7.0-DEV", "x", 6)
+    @test raises("release", (p, d, m) -> pinned(m)["version"] = bad)
+  end
+  for bad in (tree[1:12], uppercase(tree), tree * "\n", 0)
+    @test raises("full git-tree-sha1", (p, d, m) -> pinned(m)["git-tree-sha1"] = bad)
+  end
+  @test raises("full git-tree-sha1", (p, d, m) -> delete!(pinned(m), "git-tree-sha1"))
 
-  problems = problems_after((p, m) -> pinned(m)["repo-rev"] = flipped(pinned(m)["repo-rev"]))
-  @test any(occursin("repo-rev", s) for s in problems)
-  problems = problems_after((p, m) -> pinned(m)["repo-url"] *= ".git")
-  @test any(occursin("repo-url", s) for s in problems)
-
-  problems = problems_after((p, m) -> delete!(m["deps"], "ProximalBase"))
-  @test any(occursin("exactly one", s) for s in problems)
-  problems = problems_after((p, m) -> push!(m["deps"]["ProximalBase"], copy(pinned(m))))
-  @test any(occursin("exactly one", s) for s in problems)
-  problems = problems_after((p, m) -> delete!(pinned(m), "repo-rev"))
-  @test any(occursin("no repo-rev", s) for s in problems)
-  problems = problems_after((p, m) -> pinned(m)["uuid"] = "00000000-0000-0000-0000-000000000000")
-  @test any(occursin("uuid", s) for s in problems)
-
-  # source selectors outside the model
-  problems = problems_after((p, m) -> pinned(m)["path"] = "../other")
-  @test any(occursin("`path`", s) && occursin("PIN_POLICY", s) for s in problems)
-  problems = problems_after((p, m) -> pinned(m)["repo-subdir"] = "sub")
-  @test any(occursin("`repo-subdir`", s) && occursin("PIN_POLICY", s) for s in problems)
-  problems = problems_after((p, m) -> p["sources"]["ProximalBase"]["subdir"] = "sub")
-  @test any(occursin("`subdir`", s) && occursin("PIN_POLICY", s) for s in problems)
-  problems = problems_after((p, m) -> p["sources"]["ProximalBase"]["path"] = "../other")
-  @test any(occursin("`path`", s) && occursin("PIN_POLICY", s) for s in problems)
-  problems = problems_after((p, m) -> p["sources"]["ProximalBase"]["unknown"] = "x")
-  @test any(occursin("`unknown`", s) && occursin("PIN_POLICY", s) for s in problems)
-  problems = problems_after((p, m) -> delete!(pinned(m), "git-tree-sha1"))
-  @test any(occursin("git-tree-sha1", s) for s in problems)
-  # `$` in a regular expression would accept a final newline
-  problems = problems_after((p, m) -> p["sources"]["ProximalBase"]["rev"] *= "\n")
-  @test any(occursin("40-character", s) for s in problems)
+  # The canary: exactly the declared commit and tree in both files.
+  function candidate()
+    p, d, m = released()
+    p["sources"] = Dict("ProximalBase" => git(rev))
+    merge!(pinned(m), Dict("repo-url" => PB_URL, "repo-rev" => rev, "version" => "0.7.0-DEV"))
+    return p, d, m
+  end
+  canary = (; rev, tree)
+  @test problems_after((p, d, m) -> nothing; fixture = candidate, canary) == String[]
+  @test !isempty(problems_after((p, d, m) -> nothing; fixture = candidate))   # undeclared
+  @test !isempty(problems_after((p, d, m) -> nothing; canary))                # declared, not installed
+  other = "0"^40
+  @test raises("not the canary commit", (p, d, m) -> p["sources"]["ProximalBase"]["rev"] = other; fixture = candidate, canary)
+  @test raises("not the canary commit", (p, d, m) -> p["sources"]["ProximalBase"]["subdir"] = "x"; fixture = candidate, canary)
+  @test raises("canary commit and tree", (p, d, m) -> pinned(m)["repo-rev"] = other; fixture = candidate, canary)
+  @test raises("canary commit and tree", (p, d, m) -> pinned(m)["git-tree-sha1"] = other; fixture = candidate, canary)
+  @test raises("`path`", (p, d, m) -> pinned(m)["path"] = "x"; fixture = candidate, canary)
+  @test raises("full commit", (p, d, m) -> nothing; fixture = candidate, canary = (; rev = "master", tree))
 end
 
 end

@@ -90,6 +90,11 @@ behavioral tests. These identifiers and requirements are provenance for that
 analysis; the documentation migration does not change dependency pins or claim
 a new diagnostic run.
 
+Since [#550](https://github.com/mlakolar/ProximalSolvers.jl/issues/550), ProximalSolvers takes ProximalBase 0.6 from the General registry instead of a fixed
+commit, and `Manifest-v1.10.toml` records the release and its registry tree. The current side of the
+paired diagnostics uses the source of that release, fetched by its tag and accepted only with that tree.
+The frozen side is unchanged.
+
 **Applies to.** Pinned-source and paired-analysis provenance retained from the implementation notes.
 
 **Code.** `Project.toml`, dependency manifests and `.github/workflows`; the paired-analysis harness.

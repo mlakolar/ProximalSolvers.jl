@@ -11,7 +11,7 @@ realpath(pathof(PS)) == realpath(joinpath(ps_root, "src", "ProximalSolvers.jl"))
 realpath(pathof(PB)) == realpath(joinpath(pb_root, "src", "ProximalBase.jl")) || error("wrong loaded PB path")
 ps_identity = PM.checkout_identity(ps_root, ps_sha; digest = ps_digest)
 pb_identity = PM.checkout_identity(pb_root, pb_sha; digest = pb_digest)
-PM.pinned_revision(ps_root) == pb_sha || error("PS/PB pin mismatch")
+PM.check_base(ps_root, pb_root, pb_sha)
 const bits = PM.bits
 
 # Independent Float64 arithmetic, including evaluation of Float32 solutions at

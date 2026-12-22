@@ -106,7 +106,7 @@ diagnostics, not changes to the statistical model.
 | Float32 precision looks poor | Start with native Float32 inputs/scales, check the KKT residual; Float32 has lower precision |
 | Coefficients appear to change unexpectedly | `solve!` mutates the supplied coefficients; copy them to save the old solution |
 
-A [`SparseIterate`](https://mlakolar.github.io/ProximalBase.jl/dev/)
+A [`SparseIterate`](https://mlakolar.github.io/ProximalBase.jl/stable/)
 stores active coordinate values. With CD, the caller's object is updated
 only after a completed finite run. The active-coordinate list may change:
 re-read `activecoordinates` and `activevalues` after solving rather

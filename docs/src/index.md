@@ -1,6 +1,6 @@
 # ProximalSolvers.jl
 
-**Learn least-squares lasso with coordinate descent (CD) and proximal gradient descent (PGD) in Julia**, and the square-root lasso with CD. The [ProximalBase.jl documentation](https://mlakolar.github.io/ProximalBase.jl/dev/) covers the loss, penalty and iterate types; this package supplies algorithms to optimize them.
+**Learn least-squares lasso with coordinate descent (CD) and proximal gradient descent (PGD) in Julia**, and the square-root lasso with CD. The [ProximalBase.jl documentation](https://mlakolar.github.io/ProximalBase.jl/stable/) covers the loss, penalty and iterate types; this package supplies algorithms to optimize them.
 
 ## Is this package for me?
 

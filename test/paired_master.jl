@@ -82,6 +82,9 @@ fails(a, b, pattern) = occursin(pattern, failure(() -> compare(a, b)))
       TOML.print(io, Dict("sources" => Dict("ProximalBase" => Dict("url" => PM.PB_URL, "rev" => PM.PB_A))))
     end
     @test PM.pinned_revision(root) == PM.PB_A
+    @test PM.check_base(root, root, PM.PB_A) === nothing
+    @test_throws ErrorException PM.check_base(root, root, "0"^40)
+    @test_throws ErrorException PM.registered_release(root)
     run(`git init --quiet $root`)
     run(`git -C $root add .`)
     run(`git -C $root -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m fixture`)
@@ -94,6 +97,21 @@ fails(a, b, pattern) = occursin(pattern, failure(() -> compare(a, b)))
     open(io -> println(io, "# source changed"), joinpath(root, "src", "Fixture.jl"), "a")
     @test PM.source_digest(root) != identity["source_sha256"]
     @test_throws ErrorException PM.checkout_identity(root, sha)
+
+    # A registered release: the version and tree of the tracked manifest, compared with the Git tree.
+    solver = mkpath(joinpath(root, "solver"))
+    write(joinpath(solver, "Project.toml"), "name = 'ProximalSolvers'\n")
+    record(entry) = open(io -> TOML.print(io, Dict("deps" => Dict("ProximalBase" => [entry]))),
+                         joinpath(solver, "Manifest-v1.10.toml"), "w")
+    entry = Dict("version" => "0.6.0", "git-tree-sha1" => PM.git_tree(root))
+    record(entry)
+    @test PM.registered_release(solver) == (; version = v"0.6.0", tree = PM.git_tree(root))
+    @test PM.check_base(solver, root, sha) === nothing
+    for change in ("git-tree-sha1" => "0"^40, "git-tree-sha1" => "f780890", "version" => "0.6.0-DEV",
+                   "repo-rev" => PM.PB_A, "path" => "../ProximalBase.jl")
+      record(merge(entry, Dict(change)))
+      @test_throws Union{ArgumentError, ErrorException} PM.check_base(solver, root, sha)
+    end
   end
 end
 @testset "paired controls: quality comparison of optimization records" begin

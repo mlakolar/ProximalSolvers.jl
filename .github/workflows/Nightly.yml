@@ -4,8 +4,8 @@ name: Nightly
 # run concurrently (fail-fast is off, so a failed leg does not cancel the others). The workflow is
 # not a required check: CI.yml keeps the required checks and runs Julia 1 on Linux only. Julia 1.10
 # is the lowest supported release series (Project.toml `julia` compat: >= 1.10.8), and it resolves
-# its dependencies from the tracked Manifest-v1.10.toml; Julia 1 resolves from Project.toml, with
-# ProximalBase taken from its `[sources]` entry.
+# its dependencies from the tracked Manifest-v1.10.toml; Julia 1 resolves from Project.toml and the
+# General registry.
 #
 # Each leg is its own job, with its own success record and its own issue title. There is no skip or
 # reuse logic here: a test job does not read the results of CI.yml's runs, of an earlier night or of
@@ -153,12 +153,13 @@ jobs:
             line=$(perl -pe 's/\e\[[0-9;]*m//g' "$resolve_log" | tr -d '\r' | grep -m1 '\[0a755509\] ProximalBase ' || true)
             if [ -n "$line" ]; then proximalbase=${line#"${line%%[![:space:]]*}"}; fi
           fi
-          # the pins in the checkout: Julia 1.10 uses the manifest, Julia 1.11 and later [sources].
-          # These are text matches for the current formatting (carriage returns of a Windows
-          # checkout removed), or "not found" when no text matches; they do not parse or validate TOML. The parsed comparison in test/aqua.jl is the
-          # enforced check.
-          manifest_pin=$(awk '/^\[\[deps\.ProximalBase\]\]/ { on = 1; next } /^\[/ { on = 0 } on && /^(repo-rev|repo-url)[[:space:]]*=/ { printf "%s%s", sep, $0; sep = "; " }' Manifest-v1.10.toml 2>/dev/null | tr -d '\r' || true)
-          sources_pin=$(grep -m1 '^ProximalBase = {' Project.toml 2>/dev/null | tr -d '\r' || true)
+          # The ProximalBase entry of the manifest that this leg resolved (Manifest-v1.10.toml on Julia
+          # 1.10, the generated Manifest.toml later): the version and tree, and any Git or path key,
+          # which the parsed check in test/aqua.jl refuses in the checkout. These are text matches
+          # (carriage returns of a Windows checkout removed); they do not parse or validate TOML.
+          manifest=Manifest.toml
+          case "$julia_version" in *" 1.10."*) manifest=Manifest-v1.10.toml ;; esac
+          resolved=$(awk '/^\[\[deps\.ProximalBase\]\]/ { on = 1; next } /^\[/ { on = 0 } on && /^(version|git-tree-sha1|repo-rev|repo-url|path)[[:space:]]*=/ { printf "%s%s", sep, $0; sep = "; " }' "$manifest" 2>/dev/null | tr -d '\r' || true)
           printf '%s\n' "$LEG_NAME" > "$leg/name.txt"
           printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$leg/attempt.txt"
           printf '%s\n' "$GITHUB_SHA" > "$leg/sha.txt"
@@ -172,8 +173,7 @@ jobs:
             echo "- Run: $RUN_URL"
             echo "- Julia: \`$julia_version\`"
             echo "- ProximalBase, Pkg.status: $proximalbase"
-            echo "- ProximalBase, Manifest-v1.10.toml: ${manifest_pin:-not found}"
-            echo "- ProximalBase, Project.toml [sources]: ${sources_pin:-not found}"
+            echo "- ProximalBase, resolved entry in $manifest: ${resolved:-not found}"
             echo "- Resolve step: ${RESOLVE_OUTCOME:-did not run}"
             echo "- Build step: ${BUILD_OUTCOME:-did not run}"
             echo "- Test step: ${TESTS_OUTCOME:-did not run}"
