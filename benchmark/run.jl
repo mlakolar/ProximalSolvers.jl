@@ -73,20 +73,25 @@ function proximalbase_identity()
     !isempty(url) ? "git" : !isempty(tree) ? "registry" : "unknown"
   slug_matches = occursin(r"^[0-9a-f]{40}$", tree) &&
     basename(root) == Base.version_slug(Base.UUID(entry["uuid"]), Base.SHA1(tree))
-  (; root, source, url, rev, tree, manifest = something(manifest, ""), slug_matches)
+  (; root, source, url, rev, tree, version = get(entry, "version", ""),
+     loaded_version = string(pkgversion(ProximalBase)), manifest = something(manifest, ""), slug_matches)
 end
 
 # The registered ProximalBase release that a checkout records in Manifest-v1.10.toml, as (version,
-# tree), or nothing without that file or when its entry is not a registry one.
-function checkout_base_release(root)
+# tree), or nothing for a historical checkout, whose compat entry is older than 0.6 or absent; a local
+# manifest there is not a pin. A 0.6 checkout must record a release.
+function checkout_base_release(root, project)
+  lowest = match(r"\d+\.\d+", get(get(project, "compat", Dict()), "ProximalBase", "0.0"))
+  lowest === nothing || VersionNumber(lowest.match) >= v"0.6" || return nothing
   path = joinpath(root, "Manifest-v1.10.toml")
-  isfile(path) || return nothing
+  missing_release() = error("the checkout $root has no registered ProximalBase release in Manifest-v1.10.toml")
+  isfile(path) || missing_release()
   parsed = TOML.parsefile(path)
   entries = get(get(parsed, "deps", parsed), "ProximalBase", nothing)
-  entries isa AbstractVector && length(entries) == 1 || return nothing
+  entries isa AbstractVector && length(entries) == 1 || missing_release()
   entry = only(entries)
-  any(key -> haskey(entry, key), ("path", "repo-url", "repo-rev")) && return nothing
-  haskey(entry, "version") && haskey(entry, "git-tree-sha1") || return nothing
+  any(key -> haskey(entry, key), ("path", "repo-url", "repo-rev")) && missing_release()
+  haskey(entry, "version") && haskey(entry, "git-tree-sha1") || missing_release()
   String(entry["version"]), String(entry["git-tree-sha1"])
 end
 
@@ -98,7 +103,7 @@ function checkout_base_pin(root)
   project = TOML.parsefile(joinpath(root, "Project.toml"))
   source = get(get(project, "sources", Dict()), "ProximalBase", nothing)
   if source === nothing
-    release = checkout_base_release(root)
+    release = checkout_base_release(root, project)
     release === nothing && return nothing
     return (; source = "registry", url = "", rev = "", version = release[1], trees = [release[2]])
   end
@@ -121,9 +126,10 @@ end
 # directory than its manifest tree. When the loaded checkout pins ProximalBase (`pin`), the
 # loaded one must be a git entry at exactly that URL and full commit, with the tree that the
 # checkout's committed manifests record, whatever the environment variables say; when the checkout
-# records a registered release, it must be a registry entry with that release's tree. A campaign on
-# another release names its tree in PS_EXPECTED_PROXIMALBASE_TREE (`expected_tree`), which replaces
-# the recorded one; it is refused for a git pin. With PS_EXPECTED_PROXIMALBASE_REV, the loaded one
+# records a registered release, it must be a registry entry with that release's version and tree, and
+# the loaded package must report that version (check_loaded_proximalbase also hashes its files). A
+# campaign on another release names its tree in PS_EXPECTED_PROXIMALBASE_TREE (`expected_tree`), which
+# replaces the recorded one; it is refused for a git pin. With PS_EXPECTED_PROXIMALBASE_REV, the loaded one
 # must also be a git entry at exactly that commit.
 function check_proximalbase(identity, expected, pin = nothing, expected_tree = "")
   b = identity
@@ -140,6 +146,11 @@ function check_proximalbase(identity, expected, pin = nothing, expected_tree = "
     sha(tree) || error("the checkout records the ProximalBase tree \"$tree\", not a full hash")
     b.source == "registry" && b.tree == tree ||
       error("loaded ProximalBase is $(b.source) $(b.url)#$(b.rev) with tree $(b.tree); expected the registered release with tree $tree")
+    version = tryparse(VersionNumber, b.version)
+    version !== nothing && isempty(version.prerelease) && isempty(version.build) && b.loaded_version == b.version ||
+      error("the manifest records ProximalBase \"$(b.version)\" and the loaded package is $(b.loaded_version); expected one release")
+    tree in pin.trees && b.version != pin.version &&
+      error("the manifest records ProximalBase $(b.version) with the tree of $(pin.version)")
   elseif pin !== nothing
     sha(pin.rev) || error("the checkout pins ProximalBase to \"$(pin.rev)\", not a full commit")
     b.source == "git" && b.url == pin.url && b.rev == pin.rev ||
@@ -154,6 +165,15 @@ function check_proximalbase(identity, expected, pin = nothing, expected_tree = "
   nothing
 end
 
+# The Git tree of the loaded package files must be the registry tree: the depot directory is named from
+# the tree when it is installed, which does not show a later edit.
+function check_loaded_tree(root, tree)
+  pkg = Base.require(Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg"))
+  loaded = bytes2hex(Base.invokelatest(pkg.GitTools.tree_hash, root))
+  loaded == tree || error("the files of the loaded ProximalBase at $root have the tree $loaded, not $tree")
+  nothing
+end
+
 # The identity of the loaded ProximalBase, refused unless it is the pin of the ProximalSolvers
 # checkout at `root` (when it has one) and `expected` (when set); run.jl and local.jl both call
 # this before building any case.
@@ -161,6 +181,7 @@ function check_loaded_proximalbase(root, expected = "")
   base = proximalbase_identity()
   pin = checkout_base_pin(root)
   check_proximalbase(base, expected, pin, strip(get(ENV, "PS_EXPECTED_PROXIMALBASE_TREE", "")))
+  pin !== nothing && pin.source == "registry" && check_loaded_tree(base.root, base.tree)
   base, pin
 end
 

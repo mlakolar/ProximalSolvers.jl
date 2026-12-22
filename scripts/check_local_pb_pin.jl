@@ -74,6 +74,24 @@ function baseline_tree(dir, uuid, version)
         nothing : lookup(entry, "git-tree-sha1")
 end
 
+# The trees that the installed registries record for `version`; empty without a registry that has it.
+# Pkg is loaded only here, for a release other than the baseline's.
+function registry_trees(uuid, version)
+    pkg = Base.require(Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg"))
+    return Base.invokelatest() do
+        registry, trees = pkg.Registry, String[]
+        for instance in registry.reachable_registries()
+            haskey(instance, Base.UUID(uuid)) || continue
+            package = instance[Base.UUID(uuid)]
+            # Pkg takes the registry as a first argument from Julia 1.13 on.
+            info = applicable(registry.registry_info, package) ? registry.registry_info(package) :
+                   registry.registry_info(instance, package)
+            haskey(info.version_info, version) && push!(trees, string(registry.treehash(info, version)))
+        end
+        trees
+    end
+end
+
 function stale_advice(io, state)
     if state == "tracked"
         println(io, "  See the tracked manifest policy in CONTRIBUTING.md.")
@@ -180,8 +198,15 @@ function check_local_pb_pin(io, dir)
             return "STALE"
         end
         expected_tree = baseline_tree(dir, uuid, version)
-        expected_tree === nothing || expected_tree == tree ||
+        if expected_tree === nothing
+            trees = registry_trees(uuid, version)
+            isempty(trees) &&
+                return finish("UNVERIFIABLE", "No installed registry has ProximalBase $version; update the registry.")
+            tree in trees ||
+                return finish("UNVERIFIABLE", "The registry records another tree for ProximalBase $version.")
+        elseif expected_tree != tree
             return finish("UNVERIFIABLE", "Manifest-v1.10.toml records another tree for ProximalBase $version.")
+        end
         tracked_baseline &&
             return finish("MISSING", "No local override is active. Julia 1.10 uses the tracked baseline.")
         return finish("MATCH", "ProximalBase is a registered release that the project's compat admits.")

@@ -91,8 +91,9 @@ Preserve immutable archive refs and separate legacy/full. Existing PRs
 unexplained finite trajectory, precision/stopping/storage or performance tradeoffs.
 Every CI run executes `julia --startup-file=no --project=@stdlib
 scripts/paired_master_diagnostics.jl` in the gated analysis job, even when the
-main test tier is none or nightly full tests are reused. It fetches immutable PB
-A/B commits and the frozen reduced PS baseline, checks actual loaded paths, clean
+main test tier is none or nightly full tests are reused. It fetches the immutable PB
+commit and reduced PS baseline of side A, and for side B the tag of the registered PB release, accepted
+only with the registry tree in `Manifest-v1.10.toml`. It checks actual loaded paths, clean
 Git HEADs and source digests, then compares fresh child-process diagnostics.
 Version-only fingerprints or unverified sibling checkouts are insufficient. Old workspace helper scripts
 are historical conveniences, not proof a sibling directory is current master.
@@ -110,7 +111,7 @@ julia +1.10 --startup-file=no --project=. -e 'using Pkg; Pkg.update("ProximalBas
 ```
 
 Check that the diff changes only the ProximalBase entry, compare its `git-tree-sha1` with the tree of the
-release tag, and update `PB_VERSION` and `PB_TREE` in `test/benchmark_formal.jl`.
+release tag, and update `PB_VERSION` and `PB_TREE` in `test/aqua.jl` and `test/benchmark_formal.jl`.
 
 `scripts/instantiate.jl` instantiates from the registry. Its `--workspace` option develops sibling
 `master` checkouts instead and is an explicit override for local work.
@@ -128,7 +129,7 @@ julia --startup-file=no --project=@stdlib scripts/check_local_pb_pin.jl
 The checker inspects the effective local manifest selected by that Julia version
 and complements the policy test and CI's exact-source diagnostics. `MATCH` confirms that
 the local manifest takes ProximalBase from the registry, at a release the compat entry admits, with the
-tree that `Manifest-v1.10.toml` records if it is the same version. `MISSING` is normal before
+tree that `Manifest-v1.10.toml` or, for another version, the installed registry records. `MISSING` is normal before
 instantiation or when Julia 1.10 uses the tracked baseline. `STALE` reports a Git source, for example
 from the former commit pin, or a version outside the compat. Use
 `--strict` to fail on `STALE`, `UNVERIFIABLE`, or `PATH / DEV WORKSPACE`.

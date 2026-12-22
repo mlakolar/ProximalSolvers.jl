@@ -14,8 +14,9 @@ end
 # Project.toml, docs/Project.toml or the manifest would replace the release without notice. This test
 # runs in the required checks on Julia 1.
 #
-# The manifest records one release (version and registry tree), which is also the release of the
-# benchmark mode `pinned` (benchmark/setup.jl). Julia 1.11 and later may resolve another 0.6.x patch.
+# The manifest records exactly the release named below (version and registry tree), which is also the
+# release of the benchmark mode `pinned` (benchmark/setup.jl). Julia 1.11 and later may resolve another
+# 0.6.x patch; test/benchmark_formal.jl compares the pair with what they resolve.
 #
 # A canary run against a ProximalBase commit (CONTRIBUTING.md) re-adds a source in a disposable
 # checkout and sets PS_CANARY_PROXIMALBASE_REV and PS_CANARY_PROXIMALBASE_TREE. The check then
@@ -24,18 +25,14 @@ end
 const PB_UUID = "0a755509-c5b1-5d6f-9b24-59bcda3c37a3"
 const PB_URL = "https://github.com/mlakolar/ProximalBase.jl"
 const PB_COMPAT = "0.6"
+const PB_VERSION = "0.6.0"
+const PB_TREE = "f780890ef6213e143f0f8a3c180cce808f8bc9b1"
 
 # \A and \z: `$` would accept a final newline
 const FULL_SHA = r"\A[0-9a-f]{40}\z"
 full_sha(x) = x isa AbstractString && occursin(FULL_SHA, x)
 
 table(x, key) = x isa AbstractDict ? get(x, key, nothing) : nothing
-
-# A release in the range of the compat entry "0.6": no prerelease or build part.
-function supported_release(x)
-  v = x isa AbstractString ? tryparse(VersionNumber, x) : nothing
-  v !== nothing && isempty(v.prerelease) && isempty(v.build) && v"0.6.0" <= v < v"0.7.0"
-end
 
 canary_settings() = haskey(ENV, "PS_CANARY_PROXIMALBASE_REV") || haskey(ENV, "PS_CANARY_PROXIMALBASE_TREE") ?
   (; rev = get(ENV, "PS_CANARY_PROXIMALBASE_REV", ""), tree = get(ENV, "PS_CANARY_PROXIMALBASE_TREE", "")) : nothing
@@ -49,7 +46,8 @@ ProximalBase's UUID, a full `git-tree-sha1` and no `path`, `repo-subdir` or `ent
 `Project.toml` lists the same UUID in `[deps]`.
 
 Without `canary`, neither project has a `[sources]` entry for ProximalBase, both have the compat
-"0.6", and the manifest entry is a 0.6 release without `repo-url` and `repo-rev`. With
+"0.6", and the manifest entry is the release `PB_VERSION` with the tree `PB_TREE`, without `repo-url` and
+`repo-rev`. With
 `canary = (; rev, tree)`, `Project.toml` and the manifest name exactly that commit of the
 ProximalBase repository and that tree; compat, version and the documentation project are not examined.
 """
@@ -89,8 +87,8 @@ function provenance_problems(project::AbstractDict, docs::AbstractDict, manifest
     for key in ("repo-url", "repo-rev")
       haskey(entry, key) && problem("The manifest entry has the key `$key`: a Git source, not a registered release.")
     end
-    supported_release(get(entry, "version", nothing)) ||
-      problem("The manifest version $(repr(get(entry, "version", nothing))) is not a $PB_COMPAT release.")
+    (get(entry, "version", nothing), get(entry, "git-tree-sha1", nothing)) == (PB_VERSION, PB_TREE) ||
+      problem("The manifest entry is not release $PB_VERSION with its registry tree $PB_TREE.")
   else
     get(entry, "repo-url", nothing) == PB_URL && get(entry, "repo-rev", nothing) == canary.rev &&
       get(entry, "git-tree-sha1", nothing) == canary.tree ||
@@ -108,12 +106,12 @@ end
   @test provenance_problems(files...; canary = canary_settings()) == String[]
 
   # Controls on a fixture of each mode: one change, and the problem it must raise.
-  tree, rev = "f780890ef6213e143f0f8a3c180cce808f8bc9b1", "bc9e888d09e5fc3c3feb35905dd7a14e70657fa5"
+  tree, rev = PB_TREE, "bc9e888d09e5fc3c3feb35905dd7a14e70657fa5"
   released() = (Dict{String, Any}("deps" => Dict("ProximalBase" => PB_UUID), "compat" => Dict("ProximalBase" => "0.6")),
                 Dict{String, Any}("sources" => Dict{String, Any}("ProximalSolvers" => Dict("path" => "..")),
                                   "compat" => Dict("ProximalBase" => "0.6")),
                 Dict{String, Any}("deps" => Dict{String, Any}("ProximalBase" =>
-                  [Dict{String, Any}("uuid" => PB_UUID, "version" => "0.6.0", "git-tree-sha1" => tree)])))
+                  [Dict{String, Any}("uuid" => PB_UUID, "version" => PB_VERSION, "git-tree-sha1" => tree)])))
   pinned(m) = only(m["deps"]["ProximalBase"])
   git(rev) = Dict{String, Any}("url" => PB_URL, "rev" => rev)
   function problems_after(change!; fixture = released, kwargs...)
@@ -123,7 +121,6 @@ end
   end
   raises(text, change!; kwargs...) = any(occursin(text, s) for s in problems_after(change!; kwargs...))
   @test problems_after((p, d, m) -> nothing) == String[]
-  @test problems_after((p, d, m) -> pinned(m)["version"] = "0.6.7") == String[]   # another patch release
 
   for source in (git(rev), Dict("path" => "../ProximalBase.jl"), Dict("url" => PB_URL, "rev" => "master"))
     @test raises("Project.toml has a [sources]", (p, d, m) -> p["sources"] = Dict("ProximalBase" => source))
@@ -142,9 +139,11 @@ end
   for key in ("path", "repo-subdir", "entryfile", "repo-url", "repo-rev")
     @test raises("`$key`", (p, d, m) -> pinned(m)[key] = "x")
   end
-  for bad in ("0.6.0-DEV", "0.6.0+1", "0.5.4", "0.7.0", "0.7.0-DEV", "x", 6)
-    @test raises("release", (p, d, m) -> pinned(m)["version"] = bad)
+  for bad in ("0.6.0-DEV", "0.6.0+1", "0.6.1", "0.5.4", "0.7.0", "0.7.0-DEV", "x", 6)
+    @test raises("not release", (p, d, m) -> pinned(m)["version"] = bad)
   end
+  # another valid tree under the release's version: the former Git pin
+  @test raises("not release", (p, d, m) -> pinned(m)["git-tree-sha1"] = "e3aa6977485dbe9b40b7fd6bec8ae4742cc3a8f3")
   for bad in (tree[1:12], uppercase(tree), tree * "\n", 0)
     @test raises("full git-tree-sha1", (p, d, m) -> pinned(m)["git-tree-sha1"] = bad)
   end

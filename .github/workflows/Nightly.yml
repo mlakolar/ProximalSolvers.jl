@@ -34,9 +34,8 @@ name: Nightly
 # names the Julia version and the operating system but not the architecture, so two legs that
 # differ only in architecture would share an issue; the matrix has none.
 #
-# scripts/ci_environment.jl is not used: on Julia 1.10 it attempts to resolve ProximalBase from
-# the registry in a temporary environment, instead of from Manifest-v1.10.toml, and the registry
-# has no release that satisfies the 0.6 compat.
+# scripts/ci_environment.jl is not used: on Julia 1.10 it resolves the dependencies in a temporary
+# environment, instead of from Manifest-v1.10.toml, so its record can differ from what the leg tests.
 on:
   schedule:
     - cron: '43 6 * * *'

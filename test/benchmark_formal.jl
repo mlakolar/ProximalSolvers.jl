@@ -363,7 +363,8 @@ end
 
   # A checkout that records a registered release: only the registry entry with the recorded tree, or
   # with the tree a campaign names, is accepted.
-  registry = (; root = "", source = "registry", url = "", rev = "", tree = PB_TREE, manifest = "", slug_matches = true)
+  registry = (; root = "", source = "registry", url = "", rev = "", tree = PB_TREE, version = PB_VERSION,
+                loaded_version = PB_VERSION, manifest = "", slug_matches = true)
   git = merge(registry, (; source = "git", url = PB_URL, rev = OLD_REV, tree = OLD_TREE))
   release = (; source = "registry", url = "", rev = "", version = PB_VERSION, trees = [PB_TREE])
   accepted(registry, "", release)
@@ -371,7 +372,14 @@ end
   refused(registry, "", release, OLD_TREE)
   refused(registry, "", release, PB_TREE[1:12])
   refused(merge(registry, (; tree = OLD_TREE)), "", release)
-  accepted(merge(registry, (; tree = OLD_TREE)), "", release, OLD_TREE)
+  later = merge(registry, (; tree = OLD_TREE, version = "0.6.1", loaded_version = "0.6.1"))
+  refused(later, "", release)
+  accepted(later, "", release, OLD_TREE)
+  # a version that is not the tree's, not the loaded package's or not a release
+  refused(merge(registry, (; version = "0.6.91")), "", release)
+  refused(merge(registry, (; version = "0.6.91", loaded_version = "0.6.91")), "", release)
+  refused(merge(later, (; version = "0.6.2")), "", release, OLD_TREE)
+  refused(merge(later, (; version = "0.6.0-DEV", loaded_version = "0.6.0-DEV")), "", release, OLD_TREE)
   refused(merge(registry, (; slug_matches = false)), "", release)
   refused(merge(registry, (; source = "path", tree = "")), "", release)
   refused(git, "", release)
@@ -398,16 +406,34 @@ end
   refused(git, "", merge(source, (; trees = ["0"^40])))
   refused(git, "", merge(source, (; rev = "master")))
 
+  # The files of the loaded package, against its tree.
+  @test call(H.check_loaded_tree, base.root, base.tree) === nothing
+  mktempdir() do dir
+    copy = cp(base.root, joinpath(dir, "ProximalBase"))
+    file = joinpath(copy, "src", "ProximalBase.jl")
+    chmod(file, 0o644)
+    open(io -> println(io, "# edited"), file, "a")
+    @test_throws ErrorException call(H.check_loaded_tree, copy, base.tree)
+  end
+
   # What a checkout pins, from its files.
   mktempdir() do dir
     project(text) = write(joinpath(dir, "Project.toml"), "name = \"ProximalSolvers\"\n" * text)
     manifest(text) = write(joinpath(dir, "Manifest-v1.10.toml"), "[[deps.ProximalBase]]\n" * text)
-    project("")
-    @test call(H.checkout_base_pin, dir) === nothing      # a historical checkout
+    compat(v) = project("[compat]\nProximalBase = \"$v\"\n")
+    historical() = for text in ("", "[compat]\nProximalBase = \"0.5.3\"\n")
+      project(text)
+      @test call(H.checkout_base_pin, dir) === nothing
+    end
+    historical()
+    compat("0.6")
+    @test_throws ErrorException call(H.checkout_base_pin, dir)   # a 0.6 checkout must record its release
     manifest("version = \"$PB_VERSION\"\ngit-tree-sha1 = \"$PB_TREE\"\n")
     @test call(H.checkout_base_pin, dir) == release
+    historical()                                                 # also with a local manifest
+    compat("0.6")
     manifest("path = \"../ProximalBase.jl\"\nversion = \"$PB_VERSION\"\n")
-    @test call(H.checkout_base_pin, dir) === nothing
+    @test_throws ErrorException call(H.checkout_base_pin, dir)
     manifest("version = \"0.6.0-DEV\"\ngit-tree-sha1 = \"$OLD_TREE\"\nrepo-url = \"$PB_URL\"\nrepo-rev = \"$OLD_REV\"\n")
     project("[sources]\nProximalBase = {url = \"$PB_URL\", rev = \"$OLD_REV\"}\n")
     @test call(H.checkout_base_pin, dir) == source
@@ -503,19 +529,21 @@ end
     ids = vcat(["cd/lasso/cd/dense-f64/call", "cd/lasso/cd/sparse-f32/call",
                 "gradient/lasso/pg/dense-f64/call", "gradient/lasso/pg/dense-f32/call"], TWO_COLUMN_IDS)
     selected = join(ids, ',')
+    # The resolved source by its commit or tree, which can be a later 0.6 patch than the recorded release.
+    base = call(H.proximalbase_identity)
+    expected = ("PS_EXPECTED_PROXIMALBASE_REV" => CANARY ? CANARY_REV : nothing,
+                "PS_EXPECTED_PROXIMALBASE_TREE" => CANARY ? nothing : base.tree)
     for id in TWO_COLUMN_IDS
       listing = joinpath(dir, "listing")
-      withenv("PS_OUTPUT" => out, "PS_CASES" => id, "PS_LIST" => "true") do
+      withenv("PS_OUTPUT" => out, "PS_CASES" => id, "PS_LIST" => "true", expected...) do
         @test redirect_stdio(() -> call(H.main); stdout = listing) == 0
       end
       @test first(split(only(readlines(listing)), '\t')) == id
     end
     threads = LinearAlgebra.BLAS.get_num_threads()
-    base = call(H.proximalbase_identity)
     code = try
       withenv("PS_OUTPUT" => out, "PS_CASES" => selected, "PS_SAMPLES" => "5", "PS_SECONDS" => "0.001",
-              "PS_EXPECTED_PROXIMALBASE_REV" => CANARY ? CANARY_REV : nothing,
-              "PS_EXPECTED_PROXIMALBASE_TREE" => CANARY ? nothing : base.tree, "PS_LIST" => nothing) do
+              "PS_LIST" => nothing, expected...) do
         redirect_stdio(() -> call(H.main); stdout = devnull, stderr = devnull)
       end
     finally

@@ -38,7 +38,8 @@ tree differs from the one the checkout's committed manifest records for the same
 At startup `run.jl` reads the active manifest's ProximalBase entry and refuses a git source at
 a moving revision and a git or registry source loaded from another directory than its tree's
 depot directory (exit 3, no records). When the loaded checkout records a registered release, the
-loaded ProximalBase must be a registry entry with that release's tree. A campaign on another registered
+loaded ProximalBase must be a registry entry with that release's version and tree, and the loaded files
+must have that Git tree. A checkout whose compat is 0.6 or later and that records no release is refused. A campaign on another registered
 release fixes it with `PS_EXPECTED_PROXIMALBASE_TREE` (a full tree hash), which replaces the recorded tree
 and is refused for any other kind of checkout. When the checkout instead pins ProximalBase in its root
 `Project.toml` `[sources]`, the loaded ProximalBase must be a git entry at exactly that URL and commit,
@@ -545,7 +546,9 @@ python3 benchmark/admm_compare.py "$archive_out" "$current_out" "$comparison" \
   --after-ps "$current_ps" --after-pb "$current_pb"
 ```
 
-This comparison matches inputs and accuracy targets and attributes the timing
+`--before-pb` and `--after-pb` take the Git commit of an arm that uses a source pin, or
+`registry:TREE` with the full tree hash (`proximalbase_tree_sha1` in the records) of an arm on a
+registered release. This comparison matches inputs and accuracy targets and attributes the timing
 ratio to the whole stack. The per-repetition harness hash includes
 `benchmark/admm.jl`. Keep the harness commit with the records.
 

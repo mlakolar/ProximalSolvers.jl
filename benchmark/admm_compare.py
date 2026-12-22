@@ -13,15 +13,19 @@ from summarize import mean_interval, worst_value, write_csv
 from validate import MATCH_SETTINGS, fresh_output, metadata, number, setting
 
 
-def checked_arm(root, expected, ps_sha, pb_sha):
+def checked_arm(root, expected, ps_sha, pb):
+    """Load an arm. `pb` is a Git commit, or `registry:TREE` for a registered release."""
+    registered = pb.startswith("registry:")
+    source, key = ("registry", "proximalbase_tree_sha1") if registered else ("git", "proximalbase_rev")
+    pb_sha = pb.removeprefix("registry:")
     if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (ps_sha, pb_sha)):
-        raise ValueError("each stack identity must be a full Git SHA")
+        raise ValueError("each stack identity must be a full Git SHA, or registry:TREE for ProximalBase")
     rows, settings, catalogs = load(root, expected)
     for path in Path(root).glob("*-metadata.toml"):
         identity = metadata(path)
         if (identity["proximalsolvers_sha"] != ps_sha or identity["proximalsolvers_dirty"]
-                or identity.get("proximalbase_source") != "git"
-                or identity.get("proximalbase_rev") != pb_sha):
+                or identity.get("proximalbase_source") != source
+                or identity.get(key) != pb_sha):
             raise ValueError(f"unexpected stack identity in {path}")
     for catalog in catalogs.values():
         if not all(case_id.startswith("admm/centered-l1-") for case_id in catalog):

@@ -75,10 +75,9 @@ At the migration baseline, the exact ProximalBase pin is
 `7d5d1e006b02814fb28f8cfb5eca20a05d73ee9e`. The private `SparseIterate` contract
 is unchanged and PR #237's group/workspace migration is not imported.
 
-ProximalBase's linked `/dev/` documentation follows its evolving `master`, while
-ProximalSolvers uses a fixed dependency commit, so details can differ. Consult the
-exact pinned source and [installation guide](../getting-started.md) for
-compatibility.
+At that baseline, ProximalBase's linked `/dev/` documentation followed its evolving `master`, while
+ProximalSolvers used a fixed dependency commit, so details could differ. The
+[installation guide](../getting-started.md) states the current dependency.
 
 The preserved analysis policy runs isolated exact-source paired diagnostics against
 ProximalBase A `e8a45a8a6ffe2a6f92d83c4c77d62a9b7631e291` and frozen

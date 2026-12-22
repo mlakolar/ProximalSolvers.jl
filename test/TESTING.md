@@ -102,7 +102,7 @@ ProximalBase from `Manifest-v1.10.toml`, and later versions resolve it from the 
 `[compat]`, so the two can use different 0.6 patch releases. The quick test in `test/aqua.jl`
 (`provenance_problems`) requires a registered 0.6 release: no `[sources]` entry for ProximalBase in
 `Project.toml` or `docs/Project.toml`, compat `"0.6"` in both, and one ProximalBase entry in the manifest,
-with its UUID, a released 0.6 version, a full `git-tree-sha1` and no Git or path key. A canary run on a
+with its UUID, the reviewed release and its registry tree (`PB_VERSION`, `PB_TREE`) and no Git or path key. A canary run on a
 ProximalBase commit declares the commit and tree (CONTRIBUTING.md, "Advisory ProximalBase canary"), and
 the test then requires exactly that source.
 
