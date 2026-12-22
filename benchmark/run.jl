@@ -70,7 +70,7 @@ function proximalbase_identity()
   end
   url, rev, tree = get(entry, "repo-url", ""), get(entry, "repo-rev", ""), get(entry, "git-tree-sha1", "")
   source = isempty(entry) ? "unknown" : haskey(entry, "path") ? "path" :
-    !isempty(url) ? "git" : !isempty(tree) ? "registry" : "unknown"
+    any(key -> haskey(entry, key), ("repo-url", "repo-rev", "repo-subdir")) ? "git" : !isempty(tree) ? "registry" : "unknown"
   slug_matches = occursin(r"^[0-9a-f]{40}$", tree) &&
     basename(root) == Base.version_slug(Base.UUID(entry["uuid"]), Base.SHA1(tree))
   (; root, source, url, rev, tree, version = get(entry, "version", ""),
@@ -78,11 +78,11 @@ function proximalbase_identity()
 end
 
 # The registered ProximalBase release that a checkout records in Manifest-v1.10.toml, as (version,
-# tree), or nothing for a historical checkout, whose compat entry is older than 0.6 or absent; a local
+# tree), or nothing for a historical checkout, whose compat entry names a version below 0.6 or is absent; a local
 # manifest there is not a pin. A 0.6 checkout must record a release.
 function checkout_base_release(root, project)
-  lowest = match(r"\d+\.\d+", get(get(project, "compat", Dict()), "ProximalBase", "0.0"))
-  lowest === nothing || VersionNumber(lowest.match) >= v"0.6" || return nothing
+  named = eachmatch(r"\d+\.\d+", get(get(project, "compat", Dict()), "ProximalBase", "0.0"))
+  all(m -> VersionNumber(m.match) >= v"0.6", named) || return nothing
   path = joinpath(root, "Manifest-v1.10.toml")
   missing_release() = error("the checkout $root has no registered ProximalBase release in Manifest-v1.10.toml")
   isfile(path) || missing_release()
@@ -129,7 +129,7 @@ end
 # records a registered release, it must be a registry entry with that release's version and tree, and
 # the loaded package must report that version (check_loaded_proximalbase also hashes its files). A
 # campaign on another release names its tree in PS_EXPECTED_PROXIMALBASE_TREE (`expected_tree`), which
-# replaces the recorded one; it is refused for a git pin. With PS_EXPECTED_PROXIMALBASE_REV, the loaded one
+# replaces the recorded one and is not looked up in a registry; it is refused for a git pin. With PS_EXPECTED_PROXIMALBASE_REV, the loaded one
 # must also be a git entry at exactly that commit.
 function check_proximalbase(identity, expected, pin = nothing, expected_tree = "")
   b = identity

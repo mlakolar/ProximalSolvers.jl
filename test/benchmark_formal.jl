@@ -421,7 +421,8 @@ end
     project(text) = write(joinpath(dir, "Project.toml"), "name = \"ProximalSolvers\"\n" * text)
     manifest(text) = write(joinpath(dir, "Manifest-v1.10.toml"), "[[deps.ProximalBase]]\n" * text)
     compat(v) = project("[compat]\nProximalBase = \"$v\"\n")
-    historical() = for text in ("", "[compat]\nProximalBase = \"0.5.3\"\n")
+    historical() = for text in ("", "[compat]\nProximalBase = \"0.5.3\"\n",
+                                "[compat]\nProximalBase = \"0.6, 0.5\"\n")
       project(text)
       @test call(H.checkout_base_pin, dir) === nothing
     end
@@ -490,8 +491,9 @@ end
     cp(project, joinpath(dir, "Project.toml"))
     text = read(manifest, String)
     tree = "git-tree-sha1 = \"$(call(H.proximalbase_identity).tree)\""
+    # on a registry entry, the revision alone makes the source a Git one
     before, after = CANARY ? ("repo-rev = \"$CANARY_REV\"", "repo-rev = \"master\"") :
-      (tree, "$tree\nrepo-rev = \"master\"\nrepo-url = \"$PB_URL\"")
+      (tree, "$tree\nrepo-rev = \"master\"")
     @test count(before, text) == 1
     write(joinpath(dir, basename(manifest)), replace(text, before => after))
     for name in readdir(dirname(manifest))   # other manifests or preferences of the environment

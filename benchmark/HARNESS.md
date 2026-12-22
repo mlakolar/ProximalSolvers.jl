@@ -41,6 +41,7 @@ depot directory (exit 3, no records). When the loaded checkout records a registe
 loaded ProximalBase must be a registry entry with that release's version and tree, and the loaded files
 must have that Git tree. A checkout whose compat is 0.6 or later and that records no release is refused. A campaign on another registered
 release fixes it with `PS_EXPECTED_PROXIMALBASE_TREE` (a full tree hash), which replaces the recorded tree
+(take it from the registry: the runner checks the loaded files against it, not the registry)
 and is refused for any other kind of checkout. When the checkout instead pins ProximalBase in its root
 `Project.toml` `[sources]`, the loaded ProximalBase must be a git entry at exactly that URL and commit,
 with the tree the checkout's committed manifests record; this needs no setting, so an

@@ -13,17 +13,25 @@ arguments = filter(!=("--workspace"), ARGS)
 length(arguments) <= 1 && !any(startswith("-"), arguments) ||
     error("usage: julia scripts/instantiate.jl [--workspace] [ENVIRONMENT]")
 environment = isempty(arguments) ? package_root : abspath(only(arguments))
-isfile(joinpath(environment, "Project.toml")) || error("no Project.toml in $environment")
+Base.env_project_file(environment) isa AbstractString || error("no project file in $environment")
+
+# A manifest from the time of the Git pin, or from --workspace, is kept by instantiate.
+function check_registered(environment)
+    for (_, info) in Pkg.dependencies()
+        info.name == "ProximalBase" && !info.is_tracking_registry &&
+            error("the manifest of $environment takes ProximalBase from $(something(info.git_source, info.source, "a local path")), " *
+                  "not from the registry; move that manifest away and run this script again (CONTRIBUTING.md)")
+    end
+end
+
 if workspace
     include(joinpath(@__DIR__, "master_dependencies.jl"))
     instantiate_master(environment; workspace=dirname(package_root), owner=package_root)
 else
     Pkg.activate(environment)
+    # Before the instantiation, so that a stale source is not downloaded.
+    manifest = Base.project_file_manifest_path(Base.active_project())
+    manifest === nothing || check_registered(environment)
     Pkg.instantiate()
-    # A manifest from the time of the Git pin, or from --workspace, is kept by instantiate.
-    for (uuid, info) in Pkg.dependencies()
-        info.name == "ProximalBase" && !info.is_tracking_registry &&
-            error("the manifest of $environment takes ProximalBase from $(info.git_source === nothing ? info.source : info.git_source), " *
-                  "not from the registry; move that manifest away and run this script again (CONTRIBUTING.md)")
-    end
+    check_registered(environment)
 end
