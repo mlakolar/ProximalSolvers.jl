@@ -106,7 +106,7 @@ use the release in `Manifest-v1.10.toml` on every version. To adopt a new patch 
 PR with the full tiers on both Julia versions:
 
 ```sh
-julia +1.10 --startup-file=no --project=. -e 'using Pkg; Pkg.update("ProximalBase"; preserve=Pkg.PRESERVE_ALL)'
+julia +1.10 --startup-file=no --project=. -e 'using Pkg; Pkg.update("ProximalBase")'
 ```
 
 Check that the diff changes only the ProximalBase entry, compare its `git-tree-sha1` with the tree of the
